@@ -39,7 +39,7 @@ try {
  IgnorableNamespaces="uap rescap">
   <Identity Name="$name" Publisher="$publisher" Version="$version.0" ProcessorArchitecture="x64"/>
   <Properties>
-    <DisplayName>furuscope</DisplayName>
+    <DisplayName>Furuscope</DisplayName>
     <PublisherDisplayName>$display</PublisherDisplayName>
     <Logo>Assets\Logo50.png</Logo>
   </Properties>
@@ -49,7 +49,7 @@ try {
   <Resources><Resource Language="en-us"/><Resource Language="ko-kr"/><Resource Language="ja-jp"/></Resources>
   <Applications>
     <Application Id="Furuscope" Executable="furuscope.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="furuscope" Description="Furuyoni Digital replay analysis"
+      <uap:VisualElements DisplayName="Furuscope" Description="Furuyoni Digital replay analysis"
         Square150x150Logo="Assets\Logo150.png" Square44x44Logo="Assets\Logo44.png" BackgroundColor="transparent"/>
     </Application>
   </Applications>

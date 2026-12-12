@@ -5,7 +5,7 @@
   "app": {
     "windows": [
       {
-        "title": "furuscope",
+        "title": "Furuscope",
         "width": 1350,
         "height": 806,
         "decorations": false

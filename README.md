@@ -1,10 +1,10 @@
-# furuscope
+# Furuscope
 
 Convert replays to statistics.
 
-furuscope analyzes Furuyoni Digital replays on Windows and macOS. Review your record with each goddess trio, compare both players’ decks, and see which cards dealt the most damage. The app includes matches where each player brought three candidate goddesses and fielded two. [furuscope.com](https://furuscope.com)
+Furuscope analyzes Furuyoni Digital replays on Windows and macOS. Review your record with each goddess trio, compare both players’ decks, and see which cards dealt the most damage. The app includes matches where each player brought three candidate goddesses and fielded two. [furuscope.com](https://furuscope.com)
 
-<img width="1350" height="805" alt="furuscope showing match history, card statistics, and decks" src="https://github.com/user-attachments/assets/034a77eb-1f39-4aa0-beb4-c1f2b90cbf9c" />
+<img width="1350" height="805" alt="Furuscope showing match history, card statistics, and decks" src="https://github.com/user-attachments/assets/034a77eb-1f39-4aa0-beb4-c1f2b90cbf9c" />
 
 ## Getting started
 
@@ -113,7 +113,7 @@ In Partner Center, open the MSIX product and select **Product management → Pro
 | MSIX_PUBLISHER | Package/Identity/Publisher (include CN=) |
 | MSIX_PUBLISHER_DISPLAY_NAME | Package/Properties/PublisherDisplayName |
 
-Run `npm run package` on Windows. Both Windows workflows include `furuscope.msix` alongside the two portable files. The Store identity name is fixed at `amane-yurina.furuscope`. With the default publisher `CN=8A82F693-DF8B-4160-8A2D-B28769E75642` the package family is `amane-yurina.furuscope_v48hf9gc5cp98`. The publisher display name defaults to `amane-yurina`. The app appears as `furuscope`. Run `.\scripts\package-msix.ps1` to repackage the local release or `.\scripts\package-msix.ps1 -ReleaseDirectory .` for a matching exe and version.json extracted into the repository root.
+Run `npm run package` on Windows. Both Windows workflows include `furuscope.msix` alongside the two portable files. The Store identity name is fixed at `amane-yurina.furuscope`. With the default publisher `CN=8A82F693-DF8B-4160-8A2D-B28769E75642` the package family is `amane-yurina.furuscope_v48hf9gc5cp98`. The publisher display name defaults to `amane-yurina`. The app appears as `Furuscope`. Run `.\scripts\package-msix.ps1` to repackage the local release or `.\scripts\package-msix.ps1 -ReleaseDirectory .` for a matching exe and version.json extracted into the repository root.
 
 Submit only `src-tauri/target/release/furuscope.msix` to Partner Center. The package is unsigned locally. Microsoft Store handles signing and distribution. The full-trust desktop capability supports the existing Win32 app and local replay access. Increment the app version for subsequent submissions. The fourth package version component stays zero. With Windows package identity the app disables the portable updater and Microsoft Store manages updates. Verify the Store settings label and replay access on a Store flight before publishing.
 

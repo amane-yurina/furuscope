@@ -33,9 +33,9 @@ export function useUpdates(windows:boolean){
  return (lang:keyof typeof labels,settings:boolean)=>{
    if(!version||(!settings&&(hidden||![3,7].includes(status))))return null;
    const l=labels[lang];
-   if(status===10)return <div className="update-row"><b>furuscope {version}</b> {storeLabel[lang]}</div>;
+   if(status===10)return <div className="update-row"><b>Furuscope {version}</b> {storeLabel[lang]}</div>;
    return <div className={settings?'update-row':'update-toast'} role="status">
-     {settings&&<b>furuscope {version}</b>}
+     {settings&&<b>Furuscope {version}</b>}
      <span>{status===3?next+' ':''}{l[status]}</span>
      {status===3&&<button onClick={install}>{l[4]}</button>}
      {settings&&![1,9].includes(status)&&<button onClick={check}>{l[0]}</button>}

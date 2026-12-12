@@ -393,5 +393,5 @@ fn main() {
             artwork::install_art
         ])
         .run(tauri::generate_context!())
-        .expect("Run furuscope");
+        .expect("Run Furuscope");
 }

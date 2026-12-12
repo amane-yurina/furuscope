@@ -14,8 +14,8 @@
     const deck = await waitFor(() => document.querySelector('.deckhead .link'), 'Fixture deck did not render');
     const title = document.querySelector('.titlebar .title-drag');
     const icon = title?.firstElementChild;
-    if (icon?.getAttribute('src') !== 'sakura-transparent.svg' || icon.nextSibling?.textContent.trim() !== 'furuscope') {
-      throw new Error('The title bar icon should precede the furuscope name');
+    if (icon?.getAttribute('src') !== 'sakura-transparent.svg' || icon.nextSibling?.textContent.trim() !== 'Furuscope') {
+      throw new Error('The title bar icon should precede the Furuscope name');
     }
     await waitFor(() => icon.naturalWidth > 0, 'The title bar icon did not load');
     if (document.querySelector('.titlebar a')) throw new Error('Unexpected title bar link');

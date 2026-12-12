@@ -1,8 +1,8 @@
 {
   "name": "furuscope",
   "version": "1.0.6",
-  "description": "furuscope analyzes Furuyoni Digital replays to track match records, decks, and card statistics.",
-  "author": "furuscope contributors",
+  "description": "Furuscope analyzes Furuyoni Digital replays to track match records, decks, and card statistics.",
+  "author": "Furuscope contributors",
   "homepage": "https://furuscope.com",
   "type": "module",
   "scripts": {

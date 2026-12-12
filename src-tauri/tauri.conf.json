@@ -1,5 +1,5 @@
 {
-  "productName": "furuscope",
+  "productName": "Furuscope",
   "version": "1.0.6",
   "identifier": "com.furuscope.www",
   "build": {
@@ -11,7 +11,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "furuscope",
+        "title": "Furuscope",
         "width": 1350,
         "height": 806
       }
@@ -25,7 +25,7 @@
     }
   },
   "bundle": {
-    "shortDescription": "furuscope analyzes Furuyoni Digital replays to track match records, decks, and card statistics.",
+    "shortDescription": "Furuscope analyzes Furuyoni Digital replays to track match records, decks, and card statistics.",
     "active": true,
     "icon": [
       "../assets/furuscope.ico",
