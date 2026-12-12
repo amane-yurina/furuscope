@@ -1,7 +1,7 @@
 {
   "productName": "furuscope",
-  "version": "1.0.5",
-  "identifier": "org.furuyoni.tracker",
+  "version": "1.0.6",
+  "identifier": "com.furuscope.www",
   "build": {
     "frontendDist": "../out",
     "beforeBuildCommand": "npm run build",
