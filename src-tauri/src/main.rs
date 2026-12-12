@@ -25,9 +25,7 @@ struct Store {
     settings: Mutex<Value>,
 }
 fn data_override() -> Option<PathBuf> {
-    std::env::var_os("FURUSCOPE_DATA")
-        .or_else(|| std::env::var_os("FURUYONI_TRACKER_DATA"))
-        .map(PathBuf::from)
+    std::env::var_os("FURUSCOPE_DATA").map(PathBuf::from)
 }
 fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap()).map_err(err)?;
@@ -39,22 +37,12 @@ fn store() -> Result<Store> {
     let home = dirs::home_dir().ok_or("Missing home directory")?;
     let root = if let Some(path) = data_override() {
         path
+    } else if cfg!(windows) {
+        dirs::data_local_dir()
+            .ok_or("Missing local app data directory")?
+            .join("furuscope")
     } else {
-        let (parent, legacy_name) = if cfg!(windows) {
-            (
-                dirs::data_local_dir().ok_or("Missing local app data directory")?,
-                "FuruyoniTracker",
-            )
-        } else {
-            (home.join("Library/Application Support"), "Furuyoni Tracker")
-        };
-        let current = parent.join("furuscope");
-        let legacy = parent.join(legacy_name);
-        if !current.exists() && legacy.is_dir() {
-            legacy
-        } else {
-            current
-        }
+        home.join("Library/Application Support/furuscope")
     };
     fs::create_dir_all(root.join("imports")).map_err(err)?;
     let steam = if cfg!(windows) {

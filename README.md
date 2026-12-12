@@ -63,7 +63,7 @@ This is an unofficial fan tool for [桜降る代に決闘を](https://furuyoni.s
 
 ## Replay storage and read errors
 
-The app data directory is `%LOCALAPPDATA%\furuscope` on Windows and `~/Library/Application Support/furuscope` on macOS. If the new directory does not exist, the app continues using an existing `FuruyoniTracker` directory on Windows or `Furuyoni Tracker` directory on macOS. The app stores the selected replay folder path in `folder.txt` and copies manually imported replays into the adjacent `imports` subfolder, so they remain in your history after a restart or a change of watched folder.
+The app data directory is `%LOCALAPPDATA%\furuscope` on Windows and `~/Library/Application Support/furuscope` on macOS. Set `FURUSCOPE_DATA` to use a custom directory. The app stores the selected replay folder path in `folder.txt` and copies manually imported replays into the adjacent `imports` subfolder, so they remain in your history after a restart or a change of watched folder.
 
 If the game is still writing a replay, the app retries on the next scan. A file that cannot be read does not prevent other matches from appearing in your statistics.
 
