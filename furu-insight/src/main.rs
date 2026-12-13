@@ -1,0 +1,117 @@
+use furu_insight::{Card, CardSnapshot, CardZone, GameReader, Snapshot};
+use std::io::{self, ErrorKind};
+use std::process::ExitCode;
+use std::thread;
+use std::time::Duration;
+
+fn display(state: Option<Snapshot>) {
+    match state {
+        Some(s) => println!(
+            "거리 {} | 내 오라 {} · 라이프 {} | 상대 오라 {} · 라이프 {}",
+            s.distance, s.my_aura, s.my_life, s.opponent_aura, s.opponent_life
+        ),
+        None => println!("경기 대기 중"),
+    }
+}
+
+fn names(cards: &[Card]) -> String {
+    if cards.is_empty() {
+        return "—".into();
+    }
+    cards
+        .iter()
+        .map(Card::korean_name)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn display_cards(cards: &CardSnapshot) {
+    let me = &cards.me;
+    println!(
+        "[내 카드] 손패 {} | 덱 {} (미확인 {}장)",
+        names(&me.hand),
+        names(&me.deck),
+        me.unknown_deck_count
+    );
+    println!(
+        "버림패 {} | 덮음패 {} | 부여패 {}",
+        names(&me.discard),
+        names(&me.covered),
+        names(&me.enhancements)
+    );
+    for sp in &me.specials {
+        let status = match sp.used {
+            Some(true) => "사용",
+            Some(false) => "미사용",
+            None => "상태 미확인",
+        };
+        println!("비장패 {} ({status})", sp.card.korean_name());
+    }
+    println!("[상대 공개 카드] {}장", cards.opponent.revealed.len());
+    for known in &cards.opponent.revealed {
+        let label = match known.zone {
+            CardZone::Discard => "버림패",
+            CardZone::Enhancement => "부여패",
+            CardZone::Playing => "사용 중",
+            CardZone::Deck => "덱",
+            CardZone::Hand => "손패",
+            CardZone::Covered => "덮음패",
+            CardZone::Special => "비장패",
+            CardZone::Outside => "게임 밖",
+            CardZone::Unknown => "위치 미확인",
+        };
+        println!("  {} ({label})", known.card.korean_name());
+    }
+}
+
+fn run() -> io::Result<()> {
+    let mut game = GameReader::attach()?;
+    let mut last_cards = None;
+    let mut error_reported = false;
+    let mut previous = None;
+    loop {
+        let state = match game.snapshot() {
+            Ok(state) => state,
+            Err(e) if e.kind() == ErrorKind::BrokenPipe => {
+                println!("게임 종료");
+                return Ok(());
+            }
+            Err(e) => return Err(e),
+        };
+        if previous != Some(state) {
+            display(state);
+            previous = Some(state);
+        }
+        match game.cards() {
+            Ok(cards) => {
+                if cards != last_cards {
+                    if let Some(current) = &cards {
+                        display_cards(current)
+                    } else {
+                        println!("카드 대기 중")
+                    }
+                    last_cards = cards;
+                }
+                error_reported = false;
+            }
+            Err(e) => {
+                if !error_reported {
+                    eprintln!("카드 조회 실패 — {e}")
+                }
+                last_cards = None;
+                error_reported = true;
+            }
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("게임 상태를 읽을 수 없습니다. {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
