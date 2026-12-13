@@ -62,3 +62,13 @@ export function resolveArt(base:ReturnType<typeof indexArt>,translated:Map<strin
 export function koreanPriority(keys:string[]){
   return keys.map(key=>alternatives.get(key)??key);
 }
+
+// Live games have no replay version. Prefer the localized image for the
+// same card or its matching title and slot, without assuming a replay printing.
+export function overlayArtPath(base:ReturnType<typeof indexArt>,translated:Map<string,string>,lang:string,key:string){
+  if(lang==='ko'&&!base.overrides.has(key)){
+    const localized=translated.get(alternatives.get(key)??key);
+    if(localized)return localized;
+  }
+  return base.paths[key];
+}

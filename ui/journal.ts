@@ -1,5 +1,5 @@
 import {ReplayLibrary,type ReplayInventory} from './library.ts';
-import {appLanguage,indexArt,koreanCodes,resolveArt} from './art-index.ts';
+import {appLanguage,indexArt,koreanCodes,overlayArtPath,resolveArt} from './art-index.ts';
 import {KoreanArt} from './korean-art.ts';
 import {ReplaySharing} from './sharing.ts';
 import type {Game} from '../core/decode.ts';
@@ -33,6 +33,20 @@ const listeners=new Set<ChangeListener>();
 const notify=(added?:Game)=>listeners.forEach(fn=>fn(added));
 const korean=new KoreanArt(()=>invoke('korean_files'),code=>invoke('install_korean_card',{code}),notify);
 const language=()=>appLanguage(config.settings.Language,navigator.language);
+let overlayKeys:string[]|null=null, lastOverlayArt='';
+function updateOverlayArt(){
+  if(!overlayKeys||!config)return;
+  const lang=language();
+  const urls=Object.fromEntries(overlayKeys.map(key=>{
+    const path=overlayArtPath(artwork,korean.files,lang,key);
+    return [key,path?native.core.convertFileSrc(path):null];
+  }));
+  const signature=JSON.stringify({lang,urls});
+  if(signature===lastOverlayArt)return;
+  lastOverlayArt=signature;
+  void native.event.emit('overlay-art',{lang,urls});
+}
+listeners.add(updateOverlayArt);
 async function readArtwork(){
   const [commons,custom]=await invoke('art_files');
   return indexArt(commons,custom);
@@ -87,7 +101,8 @@ async function images(){
 }
 async function configure(value:any){
   await invoke('configure',{value});config=await invoke('config');
-  if(value.Language&&language()!=='ko')void korean.select(false,[]);
+  if(!config.settings.OverlayEnabled)overlayKeys=null;
+  if(value.Language)void korean.select(language()==='ko',overlayKeys??[]);
   if(typeof value.ShareReplays==='boolean')showSharingPrompt=false;
   if(value.Zoom)await invoke('zoom',{value:value.Zoom});
   if(SHARING_DEBUG&&'ShareReplays' in value)debug?.write('ShareReplays: '+config.settings.ShareReplays);
@@ -95,7 +110,17 @@ async function configure(value:any){
   notify();
 }
 const ready=(async()=>{
+  await native.event.listen('overlay-keys',({payload})=>{
+    overlayKeys=payload;
+    lastOverlayArt='';
+    if(config&&overlayKeys?.length&&language()==='ko')void korean.select(true,overlayKeys);
+    updateOverlayArt();
+  });
+  await native.event.listen('overlay-unsupported',({payload})=>{
+    if(config){config.overlayUnsupported=payload;notify();}
+  });
   config=await invoke('config');
+  updateOverlayArt();
   showSharingPrompt=config.showSharingPrompt;
   if(SHARING_DEBUG)debug?.write('ShareReplays: '+config.settings.ShareReplays);
   await native.event.listen('art-progress',({payload})=>{downloadMB=payload;artStatus=payload<0?'extractImages':'fetchImages';notify();});
@@ -103,7 +128,10 @@ const ready=(async()=>{
     if(payload.type==='drop')await importFiles(payload.paths);
   });
   await invoke('zoom',{value:config.settings.Zoom});
-  artwork=await readArtwork();void images().catch(console.error);
+  artwork=await readArtwork();
+  updateOverlayArt();
+  void native.event.emit('overlay-art-ready');
+  void images().catch(console.error);
   void refresh().catch(console.error);setInterval(()=>void enqueueScan().catch(console.error),REPLAY_SCAN_INTERVAL_MS);
 })();
 window.addEventListener('keydown',e=>{
@@ -123,7 +151,7 @@ export const journal={
   selectArtwork(game?:Game){
     const keys=game?[...game.Normal,...game.Special,...game.OtherNormal,...game.OtherSpecial,
       ...game.Unclassified,...game.Cards.map(row=>row[1])]:[];
-    void korean.select(language()==='ko',keys);
+    void korean.select(language()==='ko',[...(overlayKeys??[]),...keys]);
   },
   art(key:string,lang:string,version:number|null){
     const {path,edition}=resolveArt(artwork,korean.files,lang,version,key);

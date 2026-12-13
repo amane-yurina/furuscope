@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ActionType,CardZone,TokenZone,TokenType,GameReason,UIMarkType} from '../core/replay-codes.ts';
 import {zoomForKey,ZOOM_LEVELS} from '../ui/preferences.ts';
+import {cardName,deckRows,overlayKeys,revealedNames} from '../ui/overlay-cards.ts';
 import {analyze} from '../core/replay.ts';
 import {unpack} from '../core/msgpack.ts';
 import {fixture,encode} from './fixture.ts';
@@ -13,10 +14,54 @@ import {ReplaySharing} from '../ui/sharing.ts';
 import {statistics} from '../core/statistics.ts';
 import {bars,barSeries,filterGroups,groupedBars} from '../ui/metrics.ts';
 import {gunzipSync} from 'node:zlib';
-import {appLanguage,indexArt,koreanCodes,resolveArt} from '../ui/art-index.ts';
+import {appLanguage,indexArt,koreanCodes,overlayArtPath,resolveArt} from '../ui/art-index.ts';
 import {KoreanArt} from '../ui/korean-art.ts';
 import koArt from '../data/card-artwork-ko.json' with {type:'json'};
 import {setImmediate as tick} from 'node:timers/promises';
+
+test('overlay includes my cards in artwork requests without changing opponent cards',()=>{
+  const keys=['na_01_yurina_o_n_4'];
+  const special='na_01_yurina_o_s_1';
+  assert.equal(overlayKeys(null),null);
+  assert.deepEqual(overlayKeys({keys,initialDeck:null}),keys);
+  assert.deepEqual(overlayKeys({keys,initialDeck:{
+    normal:[{card:{id:1,key:keys[0]},visibility:'hidden',zone:'hand',deckStatus:'notInDeck'}],
+    special:[{card:{id:47,key:special},visibility:'revealed',status:'unused'}],
+  }}),[keys[0],special]);
+  assert.deepEqual(keys,['na_01_yurina_o_n_4']);
+  assert.equal(cardName(special,'en'),'Tsukikage Crush');
+  assert.equal(cardName(special,'ko'),'달그림자 떨어지니');
+  assert.equal(cardName(keys[0],'ja'),'居合');
+});
+
+test('deck rows keep the eye-off icon until a reveal is confirmed, regardless of dimming',()=>{
+  assert.deepEqual(deckRows(null,'normal'),[]);
+  for(const [visibility,revealed] of [['unknown',false],['hidden',false],['revealed',true]] as const){
+    const card={key:'a',id:1};
+    for(const deckStatus of ['inDeck','possible','notInDeck'] as const){
+      const row={card,visibility,deckStatus,zone:'unknown' as const};
+      const rows=deckRows({normal:[{...row,card:{id:2,key:'b'}},row],special:[]},'normal');
+      assert.deepEqual(rows.map(r=>r.key),['a','b']);
+      assert.deepEqual(rows[0],{key:'a',revealed,dim:deckStatus==='notInDeck'});
+    }
+    for(const status of ['used','unused','unknown'] as const){
+      assert.deepEqual(deckRows({normal:[],special:[{card,visibility,status}]},'special'),
+        [{key:'a',revealed,dim:status==='used'}]);
+    }
+  }
+});
+
+test('overlay lists unique revealed names in observation order within each group',()=>{
+  const keys=['na_01_yurina_o_n_4','na_01_yurina_o_s_1','na_01_yurina_o_n_1',
+    'na_01_yurina_o_n_4_s2','na_01_yurina_o_s_1','#99999'];
+  const cards=revealedNames(keys,'ko');
+  assert.deepEqual([...cards.normal],[['거합',keys[0]],['참',keys[2]]]);
+  assert.deepEqual([...cards.special],[['달그림자 떨어지니',keys[1]]]);
+  assert.deepEqual([...cards.other],[['#99999','#99999']]);
+  assert.deepEqual([...revealedNames(keys,'en').special.keys()],['Tsukikage Crush']);
+  assert.deepEqual([...revealedNames(keys,'ja').normal.keys()],['居合','斬']);
+  assert.deepEqual(revealedNames([],'ko'),{normal:new Map(),special:new Map(),other:new Map()});
+});
 
 test('zoom shortcuts follow the settings list, stop at either end and reset to 100%',()=>{
   const levels=[75,90,100,110,125,150,175,200];
@@ -113,6 +158,19 @@ test('custom and same-edition images precede alternate Korean and Japanese print
   assert.deepEqual(resolveArt(alternate,ko,'ko',4117,old),{path:'flash.webp',edition:newer});
   assert.equal(resolveArt(alternate,new Map(),'ko',4117,old).path,newer+'.png');
   assert.equal(resolveArt(base,ko,'ko',4117,'na_01_yurina_o_n_5').path,undefined);
+});
+
+test('overlay uses the app language for both names and live artwork',()=>{
+  const key='na_01_yurina_o_n_1',ja=key+'.png',custom='custom/'+ja;
+  const base=indexArt([ja]),ko=new Map([[key,'slash.webp'],['re_01_yurina_o_n_2','flash.webp']]);
+  for(const [setting,name,path] of [['system','참','slash.webp'],['ja','斬',ja],['en','Slash',ja],['ko','참','slash.webp']]){
+    const lang=appLanguage(setting,'ko-KR');
+    assert.equal(revealedNames([key],lang).normal.get(name),key);
+    assert.equal(overlayArtPath(base,ko,lang,key),path);
+  }
+  assert.equal(overlayArtPath(base,new Map(),'ko',key),ja);
+  assert.equal(overlayArtPath(indexArt([ja],[custom]),ko,'ko',key),custom);
+  assert.equal(overlayArtPath(base,ko,'ko','na_01_yurina_o_n_2'),'flash.webp');
 });
 
 test('Korean downloads prioritize the selected game, pause on language change and reuse cache',async()=>{

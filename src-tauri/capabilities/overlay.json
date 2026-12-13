@@ -1,0 +1,5 @@
+{
+  "identifier": "overlay",
+  "windows": ["overlay", "overlay-preview", "overlay-deck", "overlay-hand"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-emit", "core:window:allow-set-size"]
+}

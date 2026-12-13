@@ -1227,12 +1227,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "furu-insight"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "furuscope"
 version = "1.0.7"
 dependencies = [
  "arboard",
  "base64 0.22.1",
  "dirs 6.0.0",
+ "furu-insight",
  "image",
  "keyring",
  "open",

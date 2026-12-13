@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod artwork;
 mod korean_art;
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod overlay;
 #[cfg(windows)]
 mod updater;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -37,6 +39,7 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 struct Store {
+    overlay_unsupported: std::sync::atomic::AtomicBool,
     root: PathBuf,
     folder: Mutex<PathBuf>,
     settings: Mutex<Value>,
@@ -76,7 +79,7 @@ fn store() -> Result<Store> {
         .map(|s| s.trim().trim_start_matches('\u{feff}').into())
         .unwrap_or_else(|| steam.join("steamapps/common/Furuyoni Digital/replay"));
     let mut settings =
-        json!({"Language":"system","Zoom":DEFAULT_ZOOM_PERCENT,"Images":"","ShareReplays":null});
+        json!({"Language":"system","Zoom":DEFAULT_ZOOM_PERCENT,"Images":"","ShareReplays":null,"OverlayEnabled":false});
     if let Ok(s) = fs::read_to_string(root.join("settings.json")) {
         if let Ok(Value::Object(obj)) = serde_json::from_str(s.trim_start_matches('\u{feff}')) {
             settings.as_object_mut().unwrap().extend(obj);
@@ -92,6 +95,7 @@ fn store() -> Result<Store> {
         settings["ShareReplays"] = Value::Null;
     }
     Ok(Store {
+        overlay_unsupported: Default::default(),
         root,
         folder: Mutex::new(folder),
         settings: Mutex::new(settings),
@@ -126,6 +130,8 @@ fn sharing_prompt_per_release() {
 fn config(s: State<Store>) -> Value {
     let settings = s.settings.lock().unwrap().clone();
     json!({
+        "overlayAvailable": cfg!(all(windows, target_arch = "x86_64")),
+        "overlayUnsupported": s.overlay_unsupported.load(std::sync::atomic::Ordering::Relaxed),
         "showSharingPrompt": show_sharing_prompt(&settings, env!("CARGO_PKG_VERSION")),
         "settings":settings,
         "folder":s.folder.lock().unwrap().clone()
@@ -135,7 +141,7 @@ fn config(s: State<Store>) -> Value {
 fn configure(s: State<Store>, value: Value) -> Result<()> {
     let mut current = s.settings.lock().unwrap();
     let mut next = current.clone();
-    for k in ["Language", "Zoom", "ShareReplays", "Images"] {
+    for k in ["Language", "Zoom", "ShareReplays", "Images", "OverlayEnabled"] {
         if let Some(v) = value.get(k) {
             next[k] = v.clone();
         }
@@ -400,6 +406,10 @@ fn main() {
     }
     builder
         .setup(move |app| {
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            if !smoke {
+                overlay::start(app.handle().clone());
+            }
             if smoke {
                 eprintln!("Native smoke: Tauri setup reached");
                 app.listen("native-smoke-stage", |event| {
@@ -428,6 +438,11 @@ fn main() {
                 });
             }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.app_handle().exit(0);
+            }
         })
         .on_page_load(move |webview, payload| {
             if smoke && matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {

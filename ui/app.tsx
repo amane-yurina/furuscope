@@ -206,6 +206,10 @@ function App(){
       </div></div></div>}
     {options&&<div className="modal"><div className="dialog"><h3>{t('options')}</h3><label>{t('language')}<select value={pref.Language} onChange={e=>save({Language:e.target.value})}>{['system','ko','ja','en'].map((v,i)=><option key={v} value={v}>{[t('systemLanguage'),'한국어','日本語','English'][i]}</option>)}</select></label>
       <label>{t('zoom')}<select value={pref.Zoom} onChange={e=>save({Zoom:+e.target.value})}>{ZOOM_LEVELS.map(n=><option key={n} value={n}>{n}%</option>)}</select></label>
+      {state.overlayAvailable&&<div className="sharing-option">
+        <label><input type="checkbox" checked={pref.OverlayEnabled===true} onChange={e=>save({OverlayEnabled:e.target.checked})}/>{t('overlayEnable')}</label>
+        {pref.OverlayEnabled&&state.overlayUnsupported&&<small>{t('overlayUnsupported')}</small>}
+      </div>}
       {updates(code,true)}
       <div className="sharing-option">
         <label><input type="checkbox" checked={pref.ShareReplays===true} onChange={e=>save({ShareReplays:e.target.checked})}/>{t('replaySharingEnable')}</label>
