@@ -1,4 +1,5 @@
 import titles from '../data/card-names.json' with {type:'json'};
+import translations from '../data/strings.json' with {type:'json'};
 
 type DeckCard = {
   card: {id:number, key:string};
@@ -37,6 +38,14 @@ export function deckRows(deck:Deck|null,kind:keyof Deck){
 
 export function cardName(key:string,language:string){
   return titles[key]?.[['ko','ja','en'].indexOf(language)]||key;
+}
+
+export function candidateNames(zone:ZonePossibilities,kind:'guaranteed'|'possible',language:keyof typeof translations){
+  const names=[...new Set(zone[kind].map(key=>cardName(key,language)))];
+  if(kind==='possible' && zone.unknownMax>0){
+    names.push(`${translations[language].unrevealed} (${zone.unknownMax})`);
+  }
+  return names.length?names:['—'];
 }
 
 export function overlayKeys(cards:Pick<OverlayCards,'keys'|'initialDeck'>|null){

@@ -1,5 +1,5 @@
 import translations from '../data/strings.json';
-import {cardName,deckRows,overlayKeys,revealedNames,type OverlayCards} from './overlay-cards.ts';
+import {candidateNames,cardName,deckRows,overlayKeys,revealedNames,type OverlayCards} from './overlay-cards.ts';
 
 const native=window.__TAURI__;
 const panel=document.querySelector('main')!;
@@ -74,9 +74,7 @@ function render(){
     for(const kind of ['guaranteed','possible'] as const){
       const column=line('section','','',columns);
       line('h2',t[kind],kind,column);
-      const names=new Set(candidates[kind].map(key=>cardName(key,lang!)));
-      if(!names.size)line('div','—','',column);
-      for(const name of names)line('div',name,'',column);
+      for(const name of candidateNames(candidates,kind,lang))line('div',name,'',column);
     }
   }else if(isDeck){
     line('h1',t.overlayDeck);

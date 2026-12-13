@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {ActionType,CardZone,TokenZone,TokenType,GameReason,UIMarkType} from '../core/replay-codes.ts';
 import {zoomForKey,ZOOM_LEVELS} from '../ui/preferences.ts';
-import {cardName,deckRows,overlayKeys,revealedNames} from '../ui/overlay-cards.ts';
+import {candidateNames,cardName,deckRows,overlayKeys,revealedNames} from '../ui/overlay-cards.ts';
 import {analyze} from '../core/replay.ts';
 import {unpack} from '../core/msgpack.ts';
 import {fixture,encode} from './fixture.ts';
@@ -10,6 +10,19 @@ import {ReplayLibrary,matchesFilters} from '../ui/library.ts';
 import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
+
+test('opponent hand and deck show the maximum unrevealed count only in possible',()=>{
+  const hand={size:1,guaranteed:[],possible:[],unknownMin:1,unknownMax:1};
+  assert.deepEqual(candidateNames(hand,'possible','ko'),['미공개 (1)']);
+  assert.deepEqual(candidateNames(hand,'guaranteed','ko'),['—']);
+  const deck={...hand,size:3,possible:['A','A'],unknownMin:2,unknownMax:3};
+  assert.deepEqual(candidateNames(deck,'possible','ko'),['A','미공개 (3)']);
+  assert.deepEqual(candidateNames(deck,'possible','ja'),['A','未公開 (3)']);
+  assert.deepEqual(candidateNames(deck,'possible','en'),['A','Unrevealed (3)']);
+  const known={...hand,guaranteed:['B'],unknownMin:0,unknownMax:0};
+  assert.deepEqual(candidateNames(known,'possible','ko'),['—']);
+  assert.deepEqual(candidateNames(known,'guaranteed','ko'),['B']);
+});
 import {ReplaySharing} from '../ui/sharing.ts';
 import {statistics} from '../core/statistics.ts';
 import {bars,barSeries,filterGroups,groupedBars} from '../ui/metrics.ts';

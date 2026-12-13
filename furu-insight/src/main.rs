@@ -78,7 +78,6 @@ fn display_cards(cards: &CardSnapshot) {
             hand.hand_size,
             &hand.possible,
             &hand.guaranteed,
-            hand.unknown_min,
             hand.unknown_max,
         );
     } else {
@@ -90,7 +89,6 @@ fn display_cards(cards: &CardSnapshot) {
             deck.deck_size,
             &deck.possible,
             &deck.guaranteed,
-            deck.unknown_min,
             deck.unknown_max,
         );
     } else {
@@ -111,20 +109,21 @@ fn display_candidates(
     size: usize,
     possible: &[Card],
     guaranteed: &[Card],
-    min: usize,
-    max: usize,
+    unknown_max: usize,
 ) {
-    let optional: Vec<_> = possible
+    let mut optional: Vec<String> = possible
         .iter()
         .filter(|card| !guaranteed.contains(card))
-        .cloned()
+        .map(|card| card.korean_name().to_string())
         .collect();
+    if unknown_max > 0 {
+        optional.push(format!("미공개 ({unknown_max})"));
+    }
+    if optional.is_empty() {
+        optional.push("—".into());
+    }
     println!("[상대 {zone} 추론] {size}장");
-    println!(
-        "확정 {} | 가능 {} | 미공개 {min}~{max}장",
-        names(guaranteed),
-        names(&optional)
-    );
+    println!("확정 {} | 가능 {}", names(guaranteed), optional.join(", "));
 }
 
 fn display_slots(title: &str, slots: &[Option<&KnownCard>]) {
