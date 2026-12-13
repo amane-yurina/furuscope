@@ -9,7 +9,7 @@ type Display={
   cardLabel:(key:string)=>React.ReactNode;
 };
 export type StatisticsView={game:Game,tab:Tab,enabled:Metric[]};
-type Props=Display & {game?:Game,onExport:(view:StatisticsView)=>void};
+type Props=Display & {game?:Game,loading:boolean,onExport:(view:StatisticsView)=>void};
 
 const resultLabels={Win:'exportVictory',Loss:'exportDefeat',Draw:'resultDraw',Interrupted:'resultInterrupted'};
 const label=(tab:Tab,key:Metric)=>key==='usesStat'&&tab==='goddess'?'cardUsesStat':key;
@@ -47,7 +47,7 @@ export function StatisticsGraph({game,tab,enabled,t,face,name,cardLabel}:Display
   </>;
 }
 
-export function Statistics({game,onExport,...display}:Props){
+export function Statistics({game,loading,onExport,...display}:Props){
   const {t}=display;
   const [tab,setTab]=useState<Tab>('goddess');
   const [selected,setSelected]=useState<Record<Tab,Metric[]>>({
@@ -75,6 +75,6 @@ export function Statistics({game,onExport,...display}:Props){
               <input type="checkbox" checked={selected[tab].includes(key)} onChange={()=>toggle(key)}/>{t(label(tab,key))}
             </label>)}</div>)}
       </div>
-    </div>:<p>{t('noGames')}</p>}
+    </div>:!loading&&<p>{t('noGames')}</p>}
   </article>;
 }

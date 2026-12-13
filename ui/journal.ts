@@ -1,4 +1,4 @@
-import {ReplayLibrary} from './library.ts';
+import {ReplayLibrary,type ReplayInventory} from './library.ts';
 import {indexArt} from './art-index.ts';
 import {ReplaySharing} from './sharing.ts';
 import type {Game} from '../core/decode.ts';
@@ -43,13 +43,16 @@ function beginLoading(){
 async function scan(){
   let finish:(()=>void)|undefined;
   try {
-  const files:Record<string,string>=await invoke('inventory');
-  const {sorted,sources,added}=await library.scan(files,async path=>{
-    finish??=beginLoading();
-    return analyze(await read(path));
-  });
-  if(games.length!==sorted.length||games.some((g,i)=>g.Hash!==sorted[i].Hash)){games=sorted;notify(added);}
-  if(config.settings.ShareReplays===true)void sharing.sync(new Map(sorted.map(g=>[g.Hash,sources.get(g.Hash)!])),read);
+    const files:ReplayInventory=await invoke('inventory');
+    const {sorted,sources,added}=await library.scan(files,async path=>{
+      finish??=beginLoading();
+      return analyze(await read(path));
+    },partial=>{
+      games=partial;
+      notify();
+    });
+    if(games.length!==sorted.length||games.some((g,i)=>g.Hash!==sorted[i].Hash)){games=sorted;notify(added);}
+    if(config.settings.ShareReplays===true)void sharing.sync(new Map(sorted.map(g=>[g.Hash,sources.get(g.Hash)!])),read);
   } finally { finish?.(); }
 }
 let queue=Promise.resolve();

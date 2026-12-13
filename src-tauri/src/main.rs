@@ -120,7 +120,7 @@ fn replay(p: &Path) -> bool {
         .is_some_and(|s| s.eq_ignore_ascii_case("reply"))
 }
 #[tauri::command]
-fn inventory(s: State<Store>) -> HashMap<PathBuf, String> {
+fn inventory(s: State<Store>) -> HashMap<PathBuf, Value> {
     let mut files = HashMap::new();
     for (folder, depth) in [
         (s.folder.lock().unwrap().clone(), 1),
@@ -133,15 +133,16 @@ fn inventory(s: State<Store>) -> HashMap<PathBuf, String> {
             .filter(|e| e.file_type().is_file() && replay(e.path()))
         {
             if let Ok(m) = e.metadata() {
+                let modified = m
+                    .modified()
+                    .ok()
+                    .and_then(|v| v.duration_since(UNIX_EPOCH).ok());
                 files.insert(
                     e.into_path(),
-                    format!(
-                        "{}:{:?}",
-                        m.len(),
-                        m.modified()
-                            .ok()
-                            .and_then(|v| v.duration_since(UNIX_EPOCH).ok())
-                    ),
+                    json!({
+                        "stamp": format!("{}:{modified:?}", m.len()),
+                        "modified": modified.map(|v| v.as_secs_f64()),
+                    }),
                 );
             }
         }

@@ -213,16 +213,65 @@ test('opt-in sharing client prepares and sends the matching compressed replay on
     }
   }finally{await rm(dir,{recursive:true,force:true});}
 });
+const replayFile=(modified:number|null)=>({stamp:String(modified),modified});
+
+test('startup publishes the newest valid file first, then groups of five distinct drafts',async()=>{
+  const lib=new ReplayLibrary();
+  const base=analyze(encode(fixture));
+  const files=Object.fromEntries(Array.from({length:13},(_,i)=>[String(i),replayFile(i)]));
+  files.broken=replayFile(15);
+  files.ignored=replayFile(14);
+  files.copy=replayFile(11.5);
+  const reads:string[]=[];
+  const batches:(typeof base)[][]=[];
+  const result=await lib.scan(files,async path=>{
+    reads.push(path);
+    if(path==='broken')throw Error('Incomplete');
+    if(path==='ignored')return {...base,IsDraft:false};
+    const id=path==='copy'?'12':path;
+    return {...base,Hash:id,Time:base.Time-Number(id)};
+  },games=>{
+    if(!batches.length)assert.deepEqual(reads,['broken','ignored','12']);
+    batches.push(games);
+  });
+  assert.deepEqual(batches.map(games=>games.length),[1,6,11,13]);
+  assert.deepEqual(batches[0].map(g=>g.Hash),['12']);
+  assert.deepEqual(batches[1].map(g=>g.Hash),['7','8','9','10','11','12']);
+  assert.deepEqual(result.sorted,batches.at(-1));
+  assert.equal(result.added,undefined);
+  assert.equal(result.sources.size,13);
+  delete files.broken;
+  const nextReads:string[]=[];
+  const next=await lib.scan({...files,new:replayFile(16)},async path=>{
+    nextReads.push(path);
+    return {...base,Hash:'new'};
+  },()=>assert.fail('A rescan must not replace the list with partial results'));
+  assert.deepEqual(nextReads,['new']);
+  assert.equal(next.added?.Hash,'new');
+});
+
+test('startup flushes the last partial batch once, including small libraries',async()=>{
+  const base=analyze(encode(fixture));
+  for(const expected of [[],[1],[1,5],[1,6]]){
+    const count=expected.at(-1)??0;
+    const files=Object.fromEntries(Array.from({length:count},(_,i)=>[String(i),replayFile(i)]));
+    const batches:number[]=[];
+    const result=await new ReplayLibrary().scan(files,async Hash=>({...base,Hash}),games=>batches.push(games.length));
+    assert.deepEqual(batches,expected);
+    assert.equal(result.sorted.length,count);
+  }
+});
+
 test('library worker recovers incomplete replays and deduplicates imports',async()=>{
   const lib=new ReplayLibrary();
   const game=analyze(encode(fixture));
-  const incomplete=await lib.scan({watched:'0'},async()=>{throw Error('Incomplete');});
+  const incomplete=await lib.scan({watched:replayFile(0)},async()=>{throw Error('Incomplete');});
   assert.deepEqual(incomplete.sorted,[]);
   assert.equal(incomplete.added,undefined);
-  const complete=await lib.scan({watched:'1',imported:'2'},async()=>game);
+  const complete=await lib.scan({watched:replayFile(1),imported:replayFile(2)},async()=>game);
   assert.deepEqual(complete.sorted,[game]);
   assert.equal(complete.added,game);
-  const cached=await lib.scan({imported:'2'},async()=>{throw Error('Expected cached result');});
+  const cached=await lib.scan({imported:replayFile(2)},async()=>{throw Error('Expected cached result');});
   assert.deepEqual(cached.sorted,[game]);
   assert.equal(cached.added,undefined);
 });
@@ -233,7 +282,7 @@ test('scan announces only the newest newly added draft, once per change',async()
   const older={...base,Hash:'older',Time:base.Time-2};
   const byPath={base,older,recent,copy:base,ignored:{...base,Hash:'ignored',IsDraft:false}};
   const scan=(...paths:(keyof typeof byPath)[])=>lib.scan(
-    Object.fromEntries(paths.map(p=>[p,'1'])),async p=>byPath[p as keyof typeof byPath]);
+    Object.fromEntries(paths.map(p=>[p,replayFile(1)])),async p=>byPath[p as keyof typeof byPath]);
   assert.equal((await scan('base')).added,undefined);
   assert.equal((await scan('base','copy','ignored')).added,undefined);
   const batch=await scan('base','older','recent');
@@ -241,7 +290,7 @@ test('scan announces only the newest newly added draft, once per change',async()
   assert.equal(batch.added,recent);
   assert.equal((await scan('base','recent','older')).added,undefined);
   assert.equal((await scan('base','older')).added,undefined);
-  assert.equal((await lib.scan({base:'1',older:'2'},async()=>recent)).added,recent);
+  assert.equal((await lib.scan({base:replayFile(1),older:replayFile(2)},async()=>recent)).added,recent);
 });
 test('candidate filters match Another forms and require every selected goddess',()=>{
   const game={...analyze(encode(fixture)),MyCandidates:'3,101,205'};

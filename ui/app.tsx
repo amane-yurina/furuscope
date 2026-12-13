@@ -49,12 +49,16 @@ function App(){
   const run=(job:Promise<any>)=>job.catch(e=>fail(String(e.message??e)));
   const selectedGroup=useRef<HTMLButtonElement>(null),selectedMatch=useRef<HTMLDivElement>(null);
   useEffect(()=>{
+    let initialSelection=true;
     const reload=(added?:Game)=>run(api.state().then(next=>{
       update(next);
-      if(!added)return;
-      filter(current=>matchesFilters(added,current)?current:[]);
-      select(added.MyCandidates);
-      open(added.Hash);
+      // Later batches can sort ahead of the first replay already on screen.
+      const target=added??(initialSelection?next.games[0]:undefined);
+      if(!target)return;
+      initialSelection=false;
+      if(added)filter(current=>matchesFilters(added,current)?current:[]);
+      select(target.MyCandidates);
+      open(target.Hash);
       hover(null);
     }));
     const stop=api.changed(reload);
@@ -138,20 +142,21 @@ function App(){
   return <div className="app-window">
     <TitleBar options={()=>settings(true)} label={t}/>
     {!options&&!share&&updates(code,false)}
-    <nav><button onClick={()=>run(api.files())}>↧ {t('import')}</button><button onClick={()=>run(api.folder())}>▱ {t('folder')}</button><button onClick={()=>run(api.refresh())}>↻ {t('refresh')}</button><small className="nav-status">{state.replayLoading&&<span className="replay-spinner" role="status" aria-label={t('loadingReplays')}/>}{t(state.artStatus,state.downloadMB)}</small></nav>
+    <nav><button onClick={()=>run(api.files())}>↧ {t('import')}</button><button onClick={()=>run(api.folder())}>▱ {t('folder')}</button><button onClick={()=>run(api.refresh())}>↻ {t('refresh')}</button><small className="nav-status">{t(state.artStatus,state.downloadMB)}</small></nav>
     {error&&<button className="error" onClick={()=>fail('')}>{error} ×</button>}
     <div className="columns"><article><div className="filters"><button className={!filters.length?'picked':''} onClick={()=>filter([])}>ALL</button>
     {Array.from({length:26},(_,i)=>i+1).map(id=><button key={id} title={name(id)} aria-label={name(id)} className={filters.includes(id)?'picked':filters.length?'dim':''} onClick={()=>filter(filters.includes(id)?filters.filter(n=>n!==id):[...filters,id].slice(-3))}>{face(id)}</button>)}</div>
     {[...groups].map(([k,items])=>{const w=items.filter(x=>x.Result==='Win').length,l=items.filter(x=>x.Result==='Loss').length;
-      return <button key={k} ref={k===activeKey?selectedGroup:null} className={'row line '+(k===activeKey?'selected':'')} onClick={()=>{select(k);open(items[0].Hash);}}>{names(k)}<b className="right">{w}-{l}</b><i className="ring" style={{background:w+l?'conic-gradient(#86d0d3 '+(w/(w+l)*100)+'%,#ca8887 0)':'#dfe7e7'}}/></button>;})}{!groups.size&&t('noGames')}</article>
+      return <button key={k} ref={k===activeKey?selectedGroup:null} className={'row line '+(k===activeKey?'selected':'')} onClick={()=>{select(k);open(items[0].Hash);}}>{names(k)}<b className="right">{w}-{l}</b><i className="ring" style={{background:w+l?'conic-gradient(#86d0d3 '+(w/(w+l)*100)+'%,#ca8887 0)':'#dfe7e7'}}/></button>;})}
+    {state.replayLoading?<span className="replay-spinner" role="status" aria-label={t('loadingReplays')}/>:!groups.size&&t('noGames')}</article>
     <div className="middle"><article className="deck-info" key={game?.Hash}><h3 className="panel-heading">{t('deckInfo')}
       {game&&<button className="link" onClick={()=>exportGame({kind:'deck',game})}>📤 {t('export')}</button>}
     </h3>
-    {game?<div className="two">{[0,1].map(side=>deck(game,side))}</div>:t('noGames')}</article>
+    {game?<div className="two">{[0,1].map(side=>deck(game,side))}</div>:!state.replayLoading&&t('noGames')}</article>
     <article className="history"><h3>{t('myGames')}</h3>{games.map(g=><div tabIndex={0} role="button" key={g.Hash} ref={g===game?selectedMatch:null} className={'row '+(g===game?'selected':'')} onKeyDown={e=>{if(e.key==='Enter')open(g.Hash);}} onClick={()=>open(g.Hash)}>
     <div className="line"><span>vs.</span>{names(g.OpponentCandidates,g.Opponent)}<small className="right">{t(days(g.Time)===1?'oneDayAgo':'daysAgo',days(g.Time))}</small></div>
     <span className="sub">{g.WentFirst===null?'?':t(g.WentFirst?'wentFirst':'wentSecond')} · {t('cycleTurn',g.Cycle??'?',g.FinalTurn??'?')} · {outcome(g)}</span></div>)}</article></div>
-    <Statistics game={game} {...graphDisplay} onExport={view=>exportGame({kind:'statistics',view})}/></div>
+    <Statistics game={game} loading={state.replayLoading} {...graphDisplay} onExport={view=>exportGame({kind:'statistics',view})}/></div>
     {preview&&!share&&<img className="hovercard" src={preview.url} style={{left:preview.left,top:preview.top}}/>}
     {pref.ShareReplays==null&&<div className="modal"><div className="dialog"><h3>{t('replaySharingQuestion')}</h3>
       <p>{t('replaySharingPurpose')}</p><p>{t('replaySharingOptional')}</p><button onClick={()=>run(api.link('privacy'))}>{t('replaySharingPrivacy')}</button>

@@ -1,5 +1,7 @@
 import type {Game} from '../core/decode.ts';
 
+export type ReplayInventory=Record<string,{stamp:string,modified:number|null}>;
+
 export function matchesFilters(game:Game,filters:number[]){
   return filters.every(f=>game.MyCandidates.split(',').some(x=>+x%100===f));
 }
@@ -7,19 +9,35 @@ export function matchesFilters(game:Game,filters:number[]){
 export class ReplayLibrary {
   private cache=new Map<string,{stamp:string,game:Game}>();
   private previous?:Map<string,Game>;
-  async scan(files:Record<string,string>,load:(path:string)=>Promise<Game>){
+  async scan(files:ReplayInventory,load:(path:string)=>Promise<Game>,onProgress?:(games:Game[])=>void){
     const cache=this.cache;
     const sources=new Map<string,string>();
     const matches=new Map<string,Game>();
-    for(const [path,stamp] of Object.entries(files)){
+    // Keep the existing list intact during refreshes and background polls.
+    const publish=this.previous?undefined:onProgress;
+    const entries=Object.entries(files);
+    if(publish)entries.sort(([a,x],[b,y])=>(y.modified??-1)-(x.modified??-1)||a.localeCompare(b));
+    let sorted:Game[]=[];
+    const pending:Game[]=[];
+    function flush(){
+      if(!pending.length)return;
+      sorted=sorted.concat(pending).sort((a,b)=>b.Time-a.Time||a.Hash.localeCompare(b.Hash));
+      pending.length=0;
+      publish?.(sorted);
+    }
+    for(const [path,{stamp}] of entries){
       try{
         if(cache.get(path)?.stamp!==stamp)cache.set(path,{stamp,game:await load(path)});
-        const {game}=cache.get(path)!;
-        if(game.IsDraft){sources.set(game.Hash,path);matches.set(game.Hash,game);}
-      }catch{cache.delete(path);}
+      }catch{cache.delete(path);continue;}
+      const {game}=cache.get(path)!;
+      if(!game.IsDraft||matches.has(game.Hash))continue;
+      sources.set(game.Hash,path);
+      matches.set(game.Hash,game);
+      pending.push(game);
+      if(publish&&pending.length===(sorted.length?5:1))flush();
     }
+    flush();
     for(const path of cache.keys())if(!(path in files))cache.delete(path);
-    const sorted=[...matches.values()].sort((a,b)=>b.Time-a.Time||a.Hash.localeCompare(b.Hash));
     // The first scan establishes the baseline. Subsequent scans announce one new match at most.
     const previous=this.previous;
     const added=previous && sorted.find(game=>!previous.has(game.Hash));
