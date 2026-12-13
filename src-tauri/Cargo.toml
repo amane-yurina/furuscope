@@ -17,7 +17,7 @@ tempfile = "3"
 walkdir = "2"
 rfd = "0.15"
 arboard = "3"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 base64 = "0.22"
 sha2 = "0.10"
 open = "5"

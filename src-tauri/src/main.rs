@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod artwork;
+mod korean_art;
 #[cfg(windows)]
 mod updater;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -258,6 +259,7 @@ fn link(name: String) -> Result<()> {
             return open::that(updater::latest_asset("furuscope.exe")).map_err(err)
         }
         "commons" => "https://furuyoni.sekiseiro.com/re/add-contents/commons/",
+        "yonicodex" => "https://yonicodex.com/",
         "privacy" => "https://furuscope.com/policies/privacy",
         _ => return Err("Unknown link".into()),
     })
@@ -365,7 +367,17 @@ fn main() {
     }
     use tauri::Listener;
     let smoke = std::env::args().any(|arg| arg == "--native-smoke") && data_override().is_some();
-    tauri::Builder::default()
+    // A smoke test uses a temporary profile and must not activate the user's window.
+    let mut builder = tauri::Builder::default();
+    if !smoke {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }));
+    }
+    builder
         .setup(move |app| {
             if smoke {
                 eprintln!("Native smoke: Tauri setup reached");
@@ -405,12 +417,6 @@ fn main() {
                 }
             }
         })
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-            }
-        }))
         .manage(store().expect("Open journal profile"))
         .invoke_handler(tauri::generate_handler![
             update_info,
@@ -427,6 +433,8 @@ fn main() {
             zoom,
             sharing_key,
             artwork::art_files,
+            korean_art::korean_files,
+            korean_art::install_korean_card,
             artwork::install_art
         ])
         .run(tauri::generate_context!())

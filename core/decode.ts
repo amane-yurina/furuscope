@@ -64,7 +64,8 @@ export function decodeReplay(bytes:Uint8Array, hash:string) {
     return {types,costs};
   };
   const stats=statistics(raw,cards,numeric);
-  return {Hash:hash,Mine:mine,Opponent:opponent,
+  const MatchVersion:number|null=Number.isSafeInteger(raw.MatchSetting?.Version)?raw.MatchSetting.Version:null;
+  return {Hash:hash,MatchVersion,Mine:mine,Opponent:opponent,
     MyCandidates:myCandidates,OpponentCandidates:opponentCandidates,IsDraft:players.length===2 && draft(myCandidates,mine)&&draft(opponentCandidates,opponent),
     WentFirst:first===null||!(local>0)?null:first===local,Cycle:first===null||!(local>0)||!records.some(r=>r.Action)?null:1+rebuilds[0],FinalTurn:turn,
     Rebuilds:rebuilds,

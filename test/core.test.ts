@@ -11,6 +11,87 @@ import {ReplaySharing} from '../ui/sharing.ts';
 import {statistics} from '../core/statistics.ts';
 import {bars,barSeries,filterGroups,groupedBars} from '../ui/metrics.ts';
 import {gunzipSync} from 'node:zlib';
+import {appLanguage,indexArt,koreanCodes,resolveArt} from '../ui/art-index.ts';
+import {KoreanArt} from '../ui/korean-art.ts';
+import koArt from '../data/card-artwork-ko.json' with {type:'json'};
+import {setImmediate as tick} from 'node:timers/promises';
+
+test('art follows the app language and preserves replay versions',()=>{
+  assert.equal(appLanguage('system','ko-KR'),'ko');
+  assert.equal(appLanguage('system','ja-JP'),'ja');
+  assert.equal(appLanguage('system','fr-FR'),'en');
+  assert.equal(appLanguage('en','ko-KR'),'en');
+  assert.equal(analyze(encode(fixture)).MatchVersion,null);
+  for(const Version of [4117,0,3123]){
+    assert.equal(analyze(encode({...fixture,MatchSetting:{Version}})).MatchVersion,Version);
+  }
+});
+
+test('Korean sources keep patch directories, shared art, extras and the correct printing',()=>{
+  assert.equal(koreanCodes.length,251);
+  assert.equal(new Set(Object.values(koArt.cards)).size,251);
+  assert.deepEqual(Object.keys(koArt.hashes),koreanCodes);
+  assert.equal(koArt.cards.na_02_saine_tokoyo_a1_n_1,'02_saine_a1_n_1');
+  assert.equal(koArt.cards.na_01_yurina_o_n_5_s9_2,'01_yurina_o_n_5');
+  assert.equal(koArt.cards.re_01_yurina_a2_n_2_s1_2,'patches/re-s2-ko/yurina-a2-n-003');
+  assert.equal(koArt.cards.na_13_utsuro_a1_s_1_ex4,'patches/re-s2-ko/utsuro-a1-ex-004');
+});
+
+test('custom and same-edition images precede alternate Korean and Japanese printings',()=>{
+  const key='na_01_yurina_o_n_1',ja=key+'.png',custom='custom/'+ja;
+  const ko=new Map([[key,'slash.webp'],['re_01_yurina_o_n_2','flash.webp']]);
+  const base=indexArt([ja]);
+  assert.equal(resolveArt(indexArt([ja],[custom]),ko,'ko',4117,key).path,custom);
+  assert.deepEqual(resolveArt(base,ko,'ko',4117,key),{path:'slash.webp',edition:undefined});
+  for(const lang of ['en','ja'])assert.equal(resolveArt(base,ko,lang,4117,key).path,ja);
+  for(const version of [null,0,4120]){
+    assert.equal(resolveArt(base,ko,'ko',version,key).path,ja);
+    assert.ok(resolveArt(indexArt([]),ko,'ko',version,key).edition);
+  }
+  const old='na_01_yurina_o_n_2',newer='re_01_yurina_o_n_2';
+  assert.equal(resolveArt(indexArt([old+'.png']),ko,'ko',4117,old).path,old+'.png');
+  const alternate=indexArt([newer+'.png']);
+  assert.deepEqual(resolveArt(alternate,ko,'ko',4117,old),{path:'flash.webp',edition:newer});
+  assert.equal(resolveArt(alternate,new Map(),'ko',4117,old).path,newer+'.png');
+  assert.equal(resolveArt(base,ko,'ko',4117,'na_01_yurina_o_n_5').path,undefined);
+});
+
+test('Korean downloads prioritize the selected game, pause on language change and reuse cache',async()=>{
+  const pending=new Map<string,(path:string)=>void>(),started:string[]=[];
+  const [a,b,c,d]=koreanCodes;
+  const queue=new KoreanArt(async()=>Object.fromEntries(koreanCodes.slice(4).map(k=>[k,k])),
+    key=>new Promise(resolve=>{started.push(key);pending.set(key,resolve);}),()=>{});
+  await queue.select(false,[]);
+  assert.deepEqual(started,[]);
+  await queue.select(true,[d,d,c]);
+  assert.deepEqual(started,[d,c]);
+  await queue.select(false,[]);
+  pending.get(c)!('c.webp');
+  await tick();
+  assert.deepEqual(started,[d,c]);
+  await queue.select(true,[b]);
+  assert.deepEqual(started,[d,c,b]);
+  pending.get(d)!('d.webp');
+  await tick();
+  assert.deepEqual(started,[d,c,b,a]);
+  pending.get(b)!('b.webp');pending.get(a)!('a.webp');
+  await tick();
+  assert.equal(queue.files.size,251);
+  assert.equal(queue.status,undefined);
+  await queue.select(true,[]);
+  assert.equal(started.length,4);
+});
+
+test('offline startup retains verified Korean images and stops the remaining requests',async()=>{
+  let attempts=0;
+  const queue=new KoreanArt(async()=>({[koreanCodes[0]]:'cached.webp'}),
+    async()=>{attempts++;throw 'offline';},()=>{});
+  await queue.select(true,[]);
+  await tick();
+  assert.equal(queue.files.get(koreanCodes[0]),'cached.webp');
+  assert.equal(attempts,2);
+  assert.equal(queue.status,'imageFailure');
+});
 
 test('draft selection, opening player, turn and identified committed play',()=>{
   const game=analyze(encode(fixture));

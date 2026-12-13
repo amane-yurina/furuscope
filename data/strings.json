@@ -2,6 +2,7 @@
     "ko":  {"minimizeWindow":"최소화","toggleWindow":"최대화 또는 복원","loadingReplays":"리플레이 불러오는 중",
                "score":  "{0}전   {1}승 {2}패",
                "fetchImages":  "카드 이미지 다운로드 중 · {0} MB",
+               "fetchKorean":  "한국어 카드 다운로드 중 · {0}/{1}",
                "wentSecond":  "후공",
                "badType":  "예상과 다른 MessagePack 필드 형식",
                "partial":  "일부 확인",

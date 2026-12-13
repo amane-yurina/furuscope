@@ -1,5 +1,6 @@
 import {ReplayLibrary,type ReplayInventory} from './library.ts';
-import {indexArt} from './art-index.ts';
+import {appLanguage,indexArt,koreanCodes,resolveArt} from './art-index.ts';
+import {KoreanArt} from './korean-art.ts';
 import {ReplaySharing} from './sharing.ts';
 import type {Game} from '../core/decode.ts';
 const native=window.__TAURI__;
@@ -26,6 +27,12 @@ let showSharingPrompt=false;
 type ChangeListener=(added?:Game)=>void;
 const listeners=new Set<ChangeListener>();
 const notify=(added?:Game)=>listeners.forEach(fn=>fn(added));
+const korean=new KoreanArt(()=>invoke('korean_files'),code=>invoke('install_korean_card',{code}),notify);
+const language=()=>appLanguage(config.settings.Language,navigator.language);
+async function readArtwork(){
+  const [commons,custom]=await invoke('art_files');
+  return indexArt(commons,custom);
+}
 const library=new ReplayLibrary();
 const worker=new Worker('worker.js');
 function analyze(bytes:ArrayBuffer):Promise<Game>{
@@ -72,10 +79,11 @@ async function images(){
     installing??=invoke('install_art').finally(()=>{installing=undefined;});
     try{await installing;artStatus='imagesReady';}catch{artStatus='imageFailure';}
   }else artStatus='imagesReady';
-  artwork=indexArt(await invoke('art_files'));notify();
+  artwork=await readArtwork();notify();
 }
 async function configure(value:any){
   await invoke('configure',{value});config=await invoke('config');
+  if(value.Language&&language()!=='ko')void korean.select(false,[]);
   if(typeof value.ShareReplays==='boolean')showSharingPrompt=false;
   if(value.Zoom)await invoke('zoom',{value:value.Zoom});
   if(SHARING_DEBUG&&'ShareReplays' in value)debug?.write('ShareReplays: '+config.settings.ShareReplays);
@@ -91,7 +99,7 @@ const ready=(async()=>{
     if(payload.type==='drop')await importFiles(payload.paths);
   });
   await invoke('zoom',{value:config.settings.Zoom});
-  artwork=indexArt(await invoke('art_files'));void images().catch(console.error);
+  artwork=await readArtwork();void images().catch(console.error);
   void refresh().catch(console.error);setInterval(()=>void enqueueScan().catch(console.error),5000);
 })();
 window.addEventListener('keydown',e=>{
@@ -101,9 +109,22 @@ window.addEventListener('keydown',e=>{
 });
 export const journal={
   debug,
-  async state(){await ready;return {...config,showSharingPrompt,games,replayLoading:loadingCount>0,keys:Object.keys(artwork.paths),editions:artwork.editions,artStatus,downloadMB,locale:navigator.language};},
+  async state(){
+    await ready;
+    const lang=language();
+    return {...config,showSharingPrompt,games,replayLoading:loadingCount>0,artStatus,downloadMB,lang,
+      koreanStatus:lang==='ko'?korean.status:undefined,koreanDone:korean.files.size,koreanTotal:koreanCodes.length};
+  },
   sharingPromptShown:()=>invoke('configure',{value:{SharingPromptShown:true}}),
-  art:(key:string)=>native.core.convertFileSrc(artwork.paths[key]),
+  selectArtwork(game?:Game){
+    const keys=game?[...game.Normal,...game.Special,...game.OtherNormal,...game.OtherSpecial,
+      ...game.Unclassified,...game.Cards.map(row=>row[1])]:[];
+    void korean.select(language()==='ko',keys);
+  },
+  art(key:string,lang:string,version:number|null){
+    const {path,edition}=resolveArt(artwork,korean.files,lang,version,key);
+    return {url:path?native.core.convertFileSrc(path):undefined,edition};
+  },
   changed(fn:ChangeListener){listeners.add(fn);return ()=>{listeners.delete(fn);};},
   async folder(){if(await invoke('choose_folder')){config=await invoke('config');await refresh();notify();}},
   files:()=>importFiles(null),

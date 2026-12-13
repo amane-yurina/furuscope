@@ -42,6 +42,18 @@
     if (document.querySelector('.titlebar a')) throw new Error('Unexpected title bar link');
     document.querySelector('.titlebar > button').click();
     const links = await waitFor(() => document.querySelector('.dialog .option-links'), 'Options links missing');
+    if(before.settings.Language==='ko'){
+      const background=()=>document.querySelector('.deck-info .caption')?.style.backgroundImage;
+      await waitFor(()=>background()?.includes('na_01_yurina_o_n_1.webp'),'Korean deck artwork missing');
+      const strip=document.querySelector('.deck-info .strip');
+      strip.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
+      await waitFor(()=>document.querySelector('.hovercard')?.naturalWidth>0,'WebP preview did not decode');
+      strip.dispatchEvent(new MouseEvent('mouseout',{bubbles:true}));
+      const language=links.closest('.dialog').querySelector('select');
+      language.value='en';
+      language.dispatchEvent(new Event('change',{bubbles:true}));
+      await waitFor(()=>background()?.includes('na_01_yurina_o_n_1.png'),'Language switch did not restore Commons art');
+    }
     if (/Commons image folder|Use automatic download/.test(links.closest('.dialog').textContent)) throw new Error('Unexpected image options');
     const [website, discord] = links.querySelectorAll('a');
     const privacy = links.closest('.dialog').querySelector('.sharing-option label + a');

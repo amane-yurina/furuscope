@@ -55,6 +55,8 @@ const myLifeDamage = game.Cards.filter(([side, , , life]) => side === 0 && life 
 - Open **Options** on the right of the title bar to select the system language, Korean, Japanese, or English. On first launch, the app uses the system display language and falls back to English for unsupported languages. It remembers an explicit language choice on subsequent launches.
 - Zoom ranges from 75% to 200%. Use `Ctrl` + `+` or `Ctrl` + `-` to move one step, and `Ctrl` + `0` to return to 100%. In windowed mode, the window resizes with its contents within the monitor's work area. When maximized, only the contents change size.
 - On first launch, the app downloads the official Commons ZIP in the background. You can browse your matches during the download. Thumbnails appear in the open deck when the images are ready. Images are cached in the app data directory’s `commons-cards` subfolder for future launches. Download progress appears at the right of the menu bar and in **Options**.
+- The Korean interface also downloads 251 Korean card images for 재연 1-2 from [YoniCodex](https://yonicodex.com/), starting with the selected match. The app requests public WebP files directly and caches them under `artwork/ko`. Changing the language pauses new Korean requests and keeps the cached files. Japanese and English use the Commons images.
+- A matching custom image takes priority. For replay version 4117 the Korean interface prefers Korean artwork for that printing, then Japanese artwork for the same card code. Other or unknown versions prefer the matching Japanese code. When an exact match is missing, the app can display a different printing with a tooltip warning.
 - The app updates an existing image cache once after an upgrade. When the season in a replay differs from the printed card's season, it uses verified filename mappings. If another printing of the same card is shown, the list and preview indicate **Other edition artwork**. Printed effects can vary between editions.
 - If a download is interrupted, restart the app to retry. Previously configured custom image folders remain in use.
 - Language, zoom, and image folder settings are stored in `settings.json` in the app data directory.
@@ -78,6 +80,8 @@ npm start
 ```
 
 The frontend build generates `out/` from the UI and analysis worker. Tauri embeds those files when packaging.
+
+The checked-in `data/card-artwork-ko.json` contains YoniCodex source paths and SHA-256 hashes. To refresh it after the web project's card sync, run `node scripts/import-korean-art.mjs ../furuyoni-server/web`. This checks each cached original against the published WebP. Review upstream artwork changes and hosting permissions before releasing an updated mapping. Ordinary builds only need this repository.
 
 Run `npm run package` on the target operating system. The standalone Windows executable is `src-tauri/target/release/furuscope.exe`. The macOS disk image is in `src-tauri/target/release/bundle/dmg/`. GitHub Actions packages Windows x64 and Apple Silicon builds. The macOS build is unsigned and has not been notarized.
 

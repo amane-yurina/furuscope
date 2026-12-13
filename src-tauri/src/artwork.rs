@@ -8,7 +8,7 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[tauri::command]
-pub fn art_files(app: AppHandle, s: State<Store>) -> Vec<PathBuf> {
+pub fn art_files(app: AppHandle, s: State<Store>) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut roots = vec![s.root.join("commons-cards")];
     if let Some(custom) = s.settings.lock().unwrap()["Images"]
         .as_str()
@@ -16,8 +16,8 @@ pub fn art_files(app: AppHandle, s: State<Store>) -> Vec<PathBuf> {
     {
         roots.push(custom.into());
     }
-    let mut paths = Vec::new();
-    for dir in roots {
+    let mut paths = (Vec::new(), Vec::new());
+    for (dir, files) in roots.into_iter().zip([&mut paths.0, &mut paths.1]) {
         for entry in walkdir::WalkDir::new(dir)
             .into_iter()
             .flatten()
@@ -26,7 +26,7 @@ pub fn art_files(app: AppHandle, s: State<Store>) -> Vec<PathBuf> {
             if image_path(entry.path())
                 && app.asset_protocol_scope().allow_file(entry.path()).is_ok()
             {
-                paths.push(entry.into_path());
+                files.push(entry.into_path());
             }
         }
     }

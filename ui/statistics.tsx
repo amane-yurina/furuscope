@@ -6,7 +6,7 @@ type Display={
   t:(key:string)=>string;
   face:(id:number)=>React.ReactNode;
   name:(id:number)=>string;
-  cardLabel:(key:string)=>React.ReactNode;
+  cardLabel:(game:Game,key:string)=>React.ReactNode;
 };
 export type StatisticsView={game:Game,tab:Tab,enabled:Metric[]};
 type Props=Display & {game?:Game,loading:boolean,onExport:(view:StatisticsView)=>void};
@@ -16,7 +16,7 @@ const label=(tab:Tab,key:Metric)=>key==='usesStat'&&tab==='goddess'?'cardUsesSta
 
 export function StatisticsGraph({game,tab,enabled,t,face,name,cardLabel}:Display & StatisticsView){
   function identity(row:BarGroup,pair:number[]){
-    if(row.card!==undefined)return cardLabel(row.card);
+    if(row.card!==undefined)return cardLabel(game,row.card);
     const ids=row.goddess!==undefined?[row.goddess]:pair;
     const title=ids.map(name).join(' / ');
     return <span className={ids.length===2?'pair-face':''} role="img" title={title} aria-label={title}>

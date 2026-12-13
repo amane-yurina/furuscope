@@ -1,4 +1,4 @@
-import React,{useState,useEffect,useLayoutEffect,useRef} from 'react';
+import React,{useState,useEffect,useLayoutEffect,useRef,useMemo} from 'react';
 import {createRoot} from 'react-dom/client';
 import {toJpeg} from 'html-to-image';
 import translations from '../data/strings.json';
@@ -73,18 +73,25 @@ function App(){
     selectedGroup.current?.scrollIntoView({block:'nearest'});
     selectedMatch.current?.scrollIntoView({block:'nearest'});
   },[hash]);
-  if(!state)return <><TitleBar label={k=>translations.en[k]}/><p>{error||'…'}</p></>;
-  const pref=state.settings,system=state.locale.split('-')[0],lang=pref.Language==='system'?system:pref.Language;
-  const code=['ko','ja'].includes(lang)?lang:'en',index=['ko','ja','en'].indexOf(code);
-  const t=(k:string,...args:any[])=>(translations[code][k]??k).replace(/\{(\d+)\}/g,(_,i)=>String(args[+i]));
-  const available=new Set<string>(state.keys),art=(k:string)=>available.has(k)?api.art(k):undefined;
-  const groups=new Map<string,Game[]>();
-  for(const game of state.games as Game[]){
-    if(!matchesFilters(game,filters))continue;
-    if(!groups.has(game.MyCandidates))groups.set(game.MyCandidates,[]);
-    groups.get(game.MyCandidates)!.push(game);
-  }
+  const groups=useMemo(()=>{
+    const result=new Map<string,Game[]>();
+    for(const game of state?.games??[]){
+      if(!matchesFilters(game,filters))continue;
+      if(!result.has(game.MyCandidates))result.set(game.MyCandidates,[]);
+      result.get(game.MyCandidates)!.push(game);
+    }
+    return result;
+  },[state?.games,filters]);
   const activeKey=groups.has(key)?key:groups.keys().next().value, games=groups.get(activeKey)??[],game=games.find(g=>g.Hash===hash)??games[0];
+  useEffect(()=>{
+    if(state?.lang&&(game||!state.replayLoading))api.selectArtwork(game);
+  },[state?.lang,game,state?.replayLoading]);
+  if(!state)return <><TitleBar label={k=>translations.en[k]}/><p>{error||'…'}</p></>;
+  const pref=state.settings,code=state.lang,index=['ko','ja','en'].indexOf(code);
+  const t=(k:string,...args:any[])=>(translations[code][k]??k).replace(/\{(\d+)\}/g,(_,i)=>String(args[+i]));
+  const art=(key:string)=>api.art(key,code,null).url;
+  const progress=[state.artStatus==='imagesReady'&&state.koreanStatus?null:t(state.artStatus,state.downloadMB),
+    state.koreanStatus&&t(state.koreanStatus,state.koreanDone,state.koreanTotal)].filter(Boolean).join(' · ');
   function name(id:number){return (goddesses[code][id%100]??String(id))+(id>=100?' A'+Math.floor(id/100):'');}
   function face(id:number){
     const base=String(id%100).padStart(2,'0'),url=(id>=100 && art('portrait_'+base+'_a'+Math.floor(id/100)))||art('portrait_'+base+(id%100===26?'_o1':''));
@@ -96,27 +103,28 @@ function App(){
     const types=g.Metadata[side].types;
     return (Object.hasOwn(types,k)?types[k]:printed[k])??[];
   }
-  function cardProps(k:string){
-    const url=art(k);
+  function cardProps(g:Game,k:string){
+    const {url,edition}=api.art(k,code,g.MatchVersion);
     return {
-      title:[titles[k]?.[index]||k,k,...(state.editions[k]?[t('otherArtwork')+' · '+state.editions[k]]:[])].join('\n'),
+      url,
+      title:[titles[k]?.[index]||k,k,...(edition?[t('otherArtwork')+' · '+edition]:[])].join('\n'),
       onMouseEnter:(e:React.MouseEvent)=>{
-        if(!url||share)return;
+        if(share)return;
         const rect=e.currentTarget.getBoundingClientRect();
-        hover({url,left:Math.max(4,Math.min(innerWidth*.68,rect.left-innerWidth*.27)),top:Math.max(4,Math.min(innerHeight*.2,rect.top))});
+        hover({key:k,version:g.MatchVersion,left:Math.max(4,Math.min(innerWidth*.68,rect.left-innerWidth*.27)),top:Math.max(4,Math.min(innerHeight*.2,rect.top))});
       },
       onMouseLeave:()=>hover(null)
     };
   }
-  function cardLabel(k:string){
+  function cardLabel(g:Game,k:string){
     if(!k)return <><span className="face">?</span><span>{t('unidentified')}</span></>;
-    const url=art(k);
-    return <div className="chart-card" {...cardProps(k)}>
+    const {url,...props}=cardProps(g,k);
+    return <div className="chart-card" {...props}>
       {url?<img src={url} alt=""/>:face(cardGoddess(k))}<span>{titles[k]?.[index]||k}</span></div>;
   }
   function strip(g:Game,k:string,i:number,side:number,value?:number|string){
-    const url=art(k);
-    return <div key={k+i} className="strip" {...cardProps(k)}>
+    const {url,...props}=cardProps(g,k);
+    return <div key={k+i} className="strip" {...props}>
       {face(cardGoddess(k))}<div className="caption" style={{backgroundImage:'linear-gradient(90deg,#000d,transparent)'+(url?',url('+url+')':'')}}>
       {dot(typeOf(g,k,side))}<strong>{titles[k]?.[index]||k}</strong>{value!==undefined&&<span className="cost">{value}</span>}</div></div>;
   }
@@ -142,10 +150,11 @@ function App(){
   const outcome=(g:Game)=>t(({Win:'win',Loss:'loss',Draw:'draw',Interrupted:'interrupt'})[g.Result]);
   const save=(v:object)=>run(api.settings(v));
   const graphDisplay={t,face,name,cardLabel};
+  const previewUrl=preview&&api.art(preview.key,code,preview.version).url;
   return <div className="app-window">
     <TitleBar options={()=>settings(true)} label={t}/>
     {!options&&!share&&updates(code,false)}
-    <nav><button onClick={()=>run(api.files())}>↧ {t('import')}</button><button onClick={()=>run(api.folder())}>▱ {t('folder')}</button><button onClick={()=>run(api.refresh())}>↻ {t('refresh')}</button><small className="nav-status">{t(state.artStatus,state.downloadMB)}</small></nav>
+    <nav><button onClick={()=>run(api.files())}>↧ {t('import')}</button><button onClick={()=>run(api.folder())}>▱ {t('folder')}</button><button onClick={()=>run(api.refresh())}>↻ {t('refresh')}</button><small className="nav-status">{progress}</small></nav>
     {error&&<button className="error" onClick={()=>fail('')}>{error} ×</button>}
     <div className="columns"><article><div className="filters"><button className={!filters.length?'picked':''} onClick={()=>filter([])}>ALL</button>
     {Array.from({length:26},(_,i)=>i+1).map(id=><button key={id} title={name(id)} aria-label={name(id)} className={filters.includes(id)?'picked':filters.length?'dim':''} onClick={()=>filter(filters.includes(id)?filters.filter(n=>n!==id):[...filters,id].slice(-3))}>{face(id)}</button>)}</div>
@@ -160,7 +169,7 @@ function App(){
     <div className="line"><span>vs.</span>{names(g.OpponentCandidates,g.Opponent)}<small className="right">{t(days(g.Time)===1?'oneDayAgo':'daysAgo',days(g.Time))}</small></div>
     <span className="sub">{g.WentFirst===null?'?':t(g.WentFirst?'wentFirst':'wentSecond')} · {t('cycleTurn',g.Cycle??'?',g.FinalTurn??'?')} · {outcome(g)}</span></div>)}</article></div>
     <Statistics game={game} loading={state.replayLoading} {...graphDisplay} onExport={view=>exportGame({kind:'statistics',view})}/></div>
-    {preview&&!share&&<img className="hovercard" src={preview.url} style={{left:preview.left,top:preview.top}}/>}
+    {previewUrl&&!share&&<img className="hovercard" src={previewUrl} style={{left:preview.left,top:preview.top}}/>}
     {state.showSharingPrompt&&<div className="modal"><div className="dialog"><h3>{t('replaySharingQuestion')}</h3>
       <p>{t('replaySharingPurpose')}</p><p>{t('replaySharingOptional')}</p><button onClick={()=>run(api.link('privacy'))}>{t('replaySharingPrivacy')}</button>
       <div className="actions">
@@ -174,7 +183,10 @@ function App(){
         <label><input type="checkbox" checked={pref.ShareReplays===true} onChange={e=>save({ShareReplays:e.target.checked})}/>{t('replaySharingEnable')}</label>
         <a href="https://furuscope.com/policies/privacy" onClick={e=>{e.preventDefault();run(api.link('privacy'));}}>({t('privacyStatement')})</a>
       </div>
-      <button onClick={()=>run(api.link('commons'))}>{credit}</button>{SHARING_DEBUG&&<SharingLog/>}
+      <small>{progress}</small>
+      <button onClick={()=>run(api.link('commons'))}>{credit}</button>
+      {code==='ko'&&<button onClick={()=>run(api.link('yonicodex'))}>한국어 카드 이미지 · YoniCodex</button>}
+      {SHARING_DEBUG&&<SharingLog/>}
       <div className="option-links">
         <a href="https://furuscope.com" onClick={e=>{e.preventDefault();run(api.link('website'));}}>furuscope.com</a>
         <a href="https://discord.gg/sTQfu8MAjR" onClick={e=>{e.preventDefault();run(api.link('discord'));}}>Join our Discord and report bug</a>
@@ -186,7 +198,7 @@ function App(){
         <h3>{t(share.view.tab+'Statistics')}</h3>
         <StatisticsGraph {...graphDisplay} {...share.view}/>
       </>:<div className={share.side===undefined?'two':''}>{(share.side===undefined?[0,1]:[share.side]).map(s=>deck(share.game,s,true,share.side===undefined))}</div>}
-      <footer><b>furuscope.com</b><small>{credit}</small></footer>
+      <footer><b>furuscope.com</b><small>{credit}{code==='ko'?' · YoniCodex':''}</small></footer>
     </div></div></>}
   </div>;
 }
