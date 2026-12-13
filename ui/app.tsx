@@ -47,6 +47,9 @@ function App(){
   const [options,settings]=useState(false),[error,fail]=useState(''),[preview,hover]=useState<any>(null);
   const [share,exportGame]=useState<ExportTarget|null>(null),sheet=useRef<HTMLDivElement>(null);
   const run=(job:Promise<any>)=>job.catch(e=>fail(String(e.message??e)));
+  useEffect(()=>{
+    if(state?.showSharingPrompt)run(api.sharingPromptShown());
+  },[state?.showSharingPrompt]);
   const selectedGroup=useRef<HTMLButtonElement>(null),selectedMatch=useRef<HTMLDivElement>(null);
   useEffect(()=>{
     let initialSelection=true;
@@ -158,7 +161,7 @@ function App(){
     <span className="sub">{g.WentFirst===null?'?':t(g.WentFirst?'wentFirst':'wentSecond')} · {t('cycleTurn',g.Cycle??'?',g.FinalTurn??'?')} · {outcome(g)}</span></div>)}</article></div>
     <Statistics game={game} loading={state.replayLoading} {...graphDisplay} onExport={view=>exportGame({kind:'statistics',view})}/></div>
     {preview&&!share&&<img className="hovercard" src={preview.url} style={{left:preview.left,top:preview.top}}/>}
-    {pref.ShareReplays==null&&<div className="modal"><div className="dialog"><h3>{t('replaySharingQuestion')}</h3>
+    {state.showSharingPrompt&&<div className="modal"><div className="dialog"><h3>{t('replaySharingQuestion')}</h3>
       <p>{t('replaySharingPurpose')}</p><p>{t('replaySharingOptional')}</p><button onClick={()=>run(api.link('privacy'))}>{t('replaySharingPrivacy')}</button>
       <div className="actions">
         <button onClick={()=>save({ShareReplays:false})}>{t('replaySharingSkip')}</button>

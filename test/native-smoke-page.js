@@ -2,7 +2,7 @@
   async function waitFor(check, message) {
     const deadline = Date.now() + 30_000;
     do {
-      const result = check();
+      const result = await check();
       if (result) return result;
       await new Promise(resolve => setTimeout(resolve, 100));
     } while (Date.now() < deadline);
@@ -21,6 +21,18 @@
   try {
     await window.__TAURI__.event.emit('native-smoke-stage', 'Waiting for fixture deck');
     const deck = await waitFor(() => document.querySelector('.deckhead .link'), 'Fixture deck did not render');
+    const skip = await waitFor(() => document.querySelector('.dialog .actions button'), 'Sharing prompt missing');
+    const config = () => window.__TAURI__.core.invoke('config');
+    const before = await waitFor(async () => {
+      const snapshot = await config();
+      return snapshot.settings.LastSharingPromptVersion && snapshot;
+    }, 'Prompt version was not saved');
+    if (before.showSharingPrompt || before.settings.ShareReplays !== false) {
+      throw new Error('Showing the prompt should record the version and preserve refusal');
+    }
+    skip.click();
+    await waitFor(() => !document.querySelector('.modal'), 'Sharing prompt did not close');
+    if ((await config()).settings.ShareReplays !== false) throw new Error('Skipping should keep sharing off');
     const title = document.querySelector('.titlebar .title-drag');
     const icon = title?.firstElementChild;
     if (icon?.getAttribute('src') !== 'sakura-transparent.svg' || icon.nextSibling?.textContent.trim() !== 'Furuscope') {

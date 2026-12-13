@@ -22,6 +22,7 @@ function createLog(){
 const debug=SHARING_DEBUG?createLog():undefined;
 const sharing=new ReplaySharing(newKey=>invoke('sharing_key',{newKey:newKey??null}),localStorage,fetch,debug?.write);
 let config:any, games:Game[]=[], artwork=indexArt([]),artStatus='load',downloadMB=0;
+let showSharingPrompt=false;
 type ChangeListener=(added?:Game)=>void;
 const listeners=new Set<ChangeListener>();
 const notify=(added?:Game)=>listeners.forEach(fn=>fn(added));
@@ -75,6 +76,7 @@ async function images(){
 }
 async function configure(value:any){
   await invoke('configure',{value});config=await invoke('config');
+  if(typeof value.ShareReplays==='boolean')showSharingPrompt=false;
   if(value.Zoom)await invoke('zoom',{value:value.Zoom});
   if(SHARING_DEBUG&&'ShareReplays' in value)debug?.write('ShareReplays: '+config.settings.ShareReplays);
   if(value.ShareReplays===false)sharing.pause();
@@ -82,6 +84,7 @@ async function configure(value:any){
 }
 const ready=(async()=>{
   config=await invoke('config');
+  showSharingPrompt=config.showSharingPrompt;
   if(SHARING_DEBUG)debug?.write('ShareReplays: '+config.settings.ShareReplays);
   await native.event.listen('art-progress',({payload})=>{downloadMB=payload;artStatus=payload<0?'extractImages':'fetchImages';notify();});
   await native.webview.getCurrentWebview().onDragDropEvent(async({payload})=>{
@@ -98,7 +101,8 @@ window.addEventListener('keydown',e=>{
 });
 export const journal={
   debug,
-  async state(){await ready;return {...config,games,replayLoading:loadingCount>0,keys:Object.keys(artwork.paths),editions:artwork.editions,artStatus,downloadMB,locale:navigator.language};},
+  async state(){await ready;return {...config,showSharingPrompt,games,replayLoading:loadingCount>0,keys:Object.keys(artwork.paths),editions:artwork.editions,artStatus,downloadMB,locale:navigator.language};},
+  sharingPromptShown:()=>invoke('configure',{value:{SharingPromptShown:true}}),
   art:(key:string)=>native.core.convertFileSrc(artwork.paths[key]),
   changed(fn:ChangeListener){listeners.add(fn);return ()=>{listeners.delete(fn);};},
   async folder(){if(await invoke('choose_folder')){config=await invoke('config');await refresh();notify();}},

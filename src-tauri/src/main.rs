@@ -79,9 +79,39 @@ fn store() -> Result<Store> {
         settings: Mutex::new(settings),
     })
 }
+fn newer_than_prompt(settings: &Value, version: &str) -> bool {
+    let last = settings["LastSharingPromptVersion"]
+        .as_str()
+        .and_then(|v| semver::Version::parse(v).ok());
+    last.is_none_or(|old| {
+        semver::Version::parse(version)
+            .unwrap()
+            .cmp_precedence(&old)
+            .is_gt()
+    })
+}
+fn show_sharing_prompt(settings: &Value, version: &str) -> bool {
+    settings["ShareReplays"] != true && newer_than_prompt(settings, version)
+}
+#[test]
+fn sharing_prompt_per_release() {
+    for choice in [Value::Null, json!(false), json!(true)] {
+        let mut settings = json!({"ShareReplays":choice});
+        assert_eq!(show_sharing_prompt(&settings, "1.0.9"), choice != true);
+        settings["LastSharingPromptVersion"] = json!("1.0.9");
+        assert!(!show_sharing_prompt(&settings, "1.0.9"));
+        assert!(!show_sharing_prompt(&settings, "1.0.8"));
+        assert_eq!(show_sharing_prompt(&settings, "1.0.10"), choice != true);
+    }
+}
 #[tauri::command]
 fn config(s: State<Store>) -> Value {
-    json!({"settings":s.settings.lock().unwrap().clone(),"folder":s.folder.lock().unwrap().clone()})
+    let settings = s.settings.lock().unwrap().clone();
+    json!({
+        "showSharingPrompt": show_sharing_prompt(&settings, env!("CARGO_PKG_VERSION")),
+        "settings":settings,
+        "folder":s.folder.lock().unwrap().clone()
+    })
 }
 #[tauri::command]
 fn configure(s: State<Store>, value: Value) -> Result<()> {
@@ -94,6 +124,12 @@ fn configure(s: State<Store>, value: Value) -> Result<()> {
     }
     if value["ShareReplays"].is_boolean() {
         atomic(&s.root.join("tauri-sharing-consent"), b"1")?;
+    }
+    let version = env!("CARGO_PKG_VERSION");
+    if (value["SharingPromptShown"] == true || value["ShareReplays"].is_boolean())
+        && newer_than_prompt(&next, version)
+    {
+        next["LastSharingPromptVersion"] = json!(version);
     }
     atomic(
         &s.root.join("settings.json"),
