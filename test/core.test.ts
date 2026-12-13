@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {analyze} from '../core/replay.ts';
 import {unpack} from '../core/msgpack.ts';
 import {fixture,encode} from './fixture.ts';
-import {ReplayLibrary} from '../ui/library.ts';
+import {ReplayLibrary,matchesFilters} from '../ui/library.ts';
 import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -216,9 +216,38 @@ test('opt-in sharing client prepares and sends the matching compressed replay on
 test('library worker recovers incomplete replays and deduplicates imports',async()=>{
   const lib=new ReplayLibrary();
   const game=analyze(encode(fixture));
-  assert.deepEqual((await lib.scan({watched:'0'},async()=>{throw Error('Incomplete');})).sorted,[]);
-  assert.deepEqual((await lib.scan({watched:'1',imported:'2'},async()=>game)).sorted,[game]);
-  assert.deepEqual((await lib.scan({imported:'2'},async()=>{throw Error('Expected cached result');})).sorted,[game]);
+  const incomplete=await lib.scan({watched:'0'},async()=>{throw Error('Incomplete');});
+  assert.deepEqual(incomplete.sorted,[]);
+  assert.equal(incomplete.added,undefined);
+  const complete=await lib.scan({watched:'1',imported:'2'},async()=>game);
+  assert.deepEqual(complete.sorted,[game]);
+  assert.equal(complete.added,game);
+  const cached=await lib.scan({imported:'2'},async()=>{throw Error('Expected cached result');});
+  assert.deepEqual(cached.sorted,[game]);
+  assert.equal(cached.added,undefined);
+});
+test('scan announces only the newest newly added draft, once per change',async()=>{
+  const lib=new ReplayLibrary();
+  const base=analyze(encode(fixture));
+  const recent={...base,Hash:'recent',Time:base.Time-1};
+  const older={...base,Hash:'older',Time:base.Time-2};
+  const byPath={base,older,recent,copy:base,ignored:{...base,Hash:'ignored',IsDraft:false}};
+  const scan=(...paths:(keyof typeof byPath)[])=>lib.scan(
+    Object.fromEntries(paths.map(p=>[p,'1'])),async p=>byPath[p as keyof typeof byPath]);
+  assert.equal((await scan('base')).added,undefined);
+  assert.equal((await scan('base','copy','ignored')).added,undefined);
+  const batch=await scan('base','older','recent');
+  assert.deepEqual(batch.sorted,[base,recent,older]);
+  assert.equal(batch.added,recent);
+  assert.equal((await scan('base','recent','older')).added,undefined);
+  assert.equal((await scan('base','older')).added,undefined);
+  assert.equal((await lib.scan({base:'1',older:'2'},async()=>recent)).added,recent);
+});
+test('candidate filters match Another forms and require every selected goddess',()=>{
+  const game={...analyze(encode(fixture)),MyCandidates:'3,101,205'};
+  assert.equal(matchesFilters(game,[]),true);
+  assert.equal(matchesFilters(game,[1,3,5]),true);
+  assert.equal(matchesFilters(game,[1,2]),false);
 });
 test('opponent rebuilds and multiple return actions do not inflate local cycle',()=>{
   const rebuild=(id:number)=>[1,1,3].map(type=>({Action:{PlayerId:id,ActionType:type,Group:22,ActionReason:type===1?6:0}}));

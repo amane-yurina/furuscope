@@ -22,8 +22,9 @@ function createLog(){
 const debug=SHARING_DEBUG?createLog():undefined;
 const sharing=new ReplaySharing(newKey=>invoke('sharing_key',{newKey:newKey??null}),localStorage,fetch,debug?.write);
 let config:any, games:Game[]=[], artwork=indexArt([]),artStatus='load',downloadMB=0;
-const events=new EventTarget();
-const notify=()=>events.dispatchEvent(new Event('changed'));
+type ChangeListener=(added?:Game)=>void;
+const listeners=new Set<ChangeListener>();
+const notify=(added?:Game)=>listeners.forEach(fn=>fn(added));
 const library=new ReplayLibrary();
 const worker=new Worker('worker.js');
 function analyze(bytes:ArrayBuffer):Promise<Game>{
@@ -43,11 +44,11 @@ async function scan(){
   let finish:(()=>void)|undefined;
   try {
   const files:Record<string,string>=await invoke('inventory');
-  const {sorted,sources}=await library.scan(files,async path=>{
+  const {sorted,sources,added}=await library.scan(files,async path=>{
     finish??=beginLoading();
     return analyze(await read(path));
   });
-  if(games.length!==sorted.length||games.some((g,i)=>g.Hash!==sorted[i].Hash)){games=sorted;notify();}
+  if(games.length!==sorted.length||games.some((g,i)=>g.Hash!==sorted[i].Hash)){games=sorted;notify(added);}
   if(config.settings.ShareReplays===true)void sharing.sync(new Map(sorted.map(g=>[g.Hash,sources.get(g.Hash)!])),read);
   } finally { finish?.(); }
 }
@@ -96,7 +97,7 @@ export const journal={
   debug,
   async state(){await ready;return {...config,games,replayLoading:loadingCount>0,keys:Object.keys(artwork.paths),editions:artwork.editions,artStatus,downloadMB,locale:navigator.language};},
   art:(key:string)=>native.core.convertFileSrc(artwork.paths[key]),
-  changed(fn:()=>void){events.addEventListener('changed',fn);return ()=>events.removeEventListener('changed',fn);},
+  changed(fn:ChangeListener){listeners.add(fn);return ()=>{listeners.delete(fn);};},
   async folder(){if(await invoke('choose_folder')){config=await invoke('config');await refresh();notify();}},
   files:()=>importFiles(null),
   settings:configure,refresh,link:(name:string)=>invoke('link',{name}),

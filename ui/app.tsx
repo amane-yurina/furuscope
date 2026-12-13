@@ -1,4 +1,4 @@
-import React,{useState,useEffect,useRef} from 'react';
+import React,{useState,useEffect,useLayoutEffect,useRef} from 'react';
 import {createRoot} from 'react-dom/client';
 import {toJpeg} from 'html-to-image';
 import translations from '../data/strings.json';
@@ -7,6 +7,7 @@ import titles from '../data/card-names.json';
 import printed from '../data/card-types.json';
 import type {Game} from '../core/replay.ts';
 import {journal as api} from './journal.ts';
+import {matchesFilters} from './library.ts';
 import {useUpdates} from './updates.tsx';
 import {Statistics,StatisticsGraph,type StatisticsView} from './statistics.tsx';
 import {cardGoddess} from './metrics.ts';
@@ -46,7 +47,25 @@ function App(){
   const [options,settings]=useState(false),[error,fail]=useState(''),[preview,hover]=useState<any>(null);
   const [share,exportGame]=useState<ExportTarget|null>(null),sheet=useRef<HTMLDivElement>(null);
   const run=(job:Promise<any>)=>job.catch(e=>fail(String(e.message??e)));
-  useEffect(()=>{const reload=()=>run(api.state().then(update));const stop=api.changed(reload);reload();return stop;},[]);
+  const selectedGroup=useRef<HTMLButtonElement>(null),selectedMatch=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    const reload=(added?:Game)=>run(api.state().then(next=>{
+      update(next);
+      if(!added)return;
+      filter(current=>matchesFilters(added,current)?current:[]);
+      select(added.MyCandidates);
+      open(added.Hash);
+      hover(null);
+    }));
+    const stop=api.changed(reload);
+    reload();
+    return stop;
+  },[]);
+  useLayoutEffect(()=>{
+    if(!hash)return;
+    selectedGroup.current?.scrollIntoView({block:'nearest'});
+    selectedMatch.current?.scrollIntoView({block:'nearest'});
+  },[hash]);
   if(!state)return <><TitleBar label={k=>translations.en[k]}/><p>{error||'…'}</p></>;
   const pref=state.settings,system=state.locale.split('-')[0],lang=pref.Language==='system'?system:pref.Language;
   const code=['ko','ja'].includes(lang)?lang:'en',index=['ko','ja','en'].indexOf(code);
@@ -54,7 +73,7 @@ function App(){
   const available=new Set<string>(state.keys),art=(k:string)=>available.has(k)?api.art(k):undefined;
   const groups=new Map<string,Game[]>();
   for(const game of state.games as Game[]){
-    if(!filters.every(f=>game.MyCandidates.split(',').some(x=>+x%100===f)))continue;
+    if(!matchesFilters(game,filters))continue;
     if(!groups.has(game.MyCandidates))groups.set(game.MyCandidates,[]);
     groups.get(game.MyCandidates)!.push(game);
   }
@@ -124,12 +143,12 @@ function App(){
     <div className="columns"><article><div className="filters"><button className={!filters.length?'picked':''} onClick={()=>filter([])}>ALL</button>
     {Array.from({length:26},(_,i)=>i+1).map(id=><button key={id} title={name(id)} aria-label={name(id)} className={filters.includes(id)?'picked':filters.length?'dim':''} onClick={()=>filter(filters.includes(id)?filters.filter(n=>n!==id):[...filters,id].slice(-3))}>{face(id)}</button>)}</div>
     {[...groups].map(([k,items])=>{const w=items.filter(x=>x.Result==='Win').length,l=items.filter(x=>x.Result==='Loss').length;
-      return <button key={k} className={'row line '+(k===activeKey?'selected':'')} onClick={()=>{select(k);open(items[0].Hash);}}>{names(k)}<b className="right">{w}-{l}</b><i className="ring" style={{background:w+l?'conic-gradient(#86d0d3 '+(w/(w+l)*100)+'%,#ca8887 0)':'#dfe7e7'}}/></button>;})}{!groups.size&&t('noGames')}</article>
-    <div className="middle"><article className="deck-info"><h3 className="panel-heading">{t('deckInfo')}
+      return <button key={k} ref={k===activeKey?selectedGroup:null} className={'row line '+(k===activeKey?'selected':'')} onClick={()=>{select(k);open(items[0].Hash);}}>{names(k)}<b className="right">{w}-{l}</b><i className="ring" style={{background:w+l?'conic-gradient(#86d0d3 '+(w/(w+l)*100)+'%,#ca8887 0)':'#dfe7e7'}}/></button>;})}{!groups.size&&t('noGames')}</article>
+    <div className="middle"><article className="deck-info" key={game?.Hash}><h3 className="panel-heading">{t('deckInfo')}
       {game&&<button className="link" onClick={()=>exportGame({kind:'deck',game})}>📤 {t('export')}</button>}
     </h3>
     {game?<div className="two">{[0,1].map(side=>deck(game,side))}</div>:t('noGames')}</article>
-    <article className="history"><h3>{t('myGames')}</h3>{games.map(g=><div tabIndex={0} role="button" key={g.Hash} className={'row '+(g===game?'selected':'')} onKeyDown={e=>{if(e.key==='Enter')open(g.Hash);}} onClick={()=>open(g.Hash)}>
+    <article className="history"><h3>{t('myGames')}</h3>{games.map(g=><div tabIndex={0} role="button" key={g.Hash} ref={g===game?selectedMatch:null} className={'row '+(g===game?'selected':'')} onKeyDown={e=>{if(e.key==='Enter')open(g.Hash);}} onClick={()=>open(g.Hash)}>
     <div className="line"><span>vs.</span>{names(g.OpponentCandidates,g.Opponent)}<small className="right">{t(days(g.Time)===1?'oneDayAgo':'daysAgo',days(g.Time))}</small></div>
     <span className="sub">{g.WentFirst===null?'?':t(g.WentFirst?'wentFirst':'wentSecond')} · {t('cycleTurn',g.Cycle??'?',g.FinalTurn??'?')} · {outcome(g)}</span></div>)}</article></div>
     <Statistics game={game} {...graphDisplay} onExport={view=>exportGame({kind:'statistics',view})}/></div>
