@@ -2,7 +2,7 @@
 name = "furuscope"
 description = "Furuscope analyzes Furuyoni Digital replays to track match records, decks, and card statistics."
 homepage = "https://furuscope.com"
-version = "1.0.6"
+version = "1.0.7"
 edition = "2021"
 
 [build-dependencies]
