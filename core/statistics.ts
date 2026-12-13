@@ -1,5 +1,7 @@
 type Frame = {scope:string,id:number,card:number,actor:number};
 export type CardTotal = [side:number,key:string,aura:number,life:number,uses:number,covers:number];
+const basicTypes=['advance','retreat','recover','focus'] as const;
+export type BasicCounts=Record<typeof basicTypes[number],number>;
 export type CardEvent = {first:number,last:number,kind:'use'|'cover'|'damage',side:number|null,
   target:number|null,instance:number,key:string|null,aura:number,life:number};
 export function statistics(raw:any, initial:any[], numeric:Record<string,string>) {
@@ -10,6 +12,15 @@ export function statistics(raw:any, initial:any[], numeric:Record<string,string>
   const cardZones=zones(raw.InitData?.CardZones),tokenZones=zones(raw.InitData?.TokenZones);
   const actions=(raw.Records??[]).filter((r:any)=>r.Action).map((r:any)=>({...r.Action,index:r.Index??0}));
   const basics=new Set(actions.filter((a:any)=>a.ActionType===5 && a.Group).map((a:any)=>a.Group));
+  const counts:BasicCounts[]=[0,1].map(()=>({advance:0,retreat:0,recover:0,focus:0}));
+  // The basic action marker often has PlayerId -1. Its token move can precede it.
+  const movers=new Map<number,number>();
+  for(const a of actions){
+    const p=a.Payload?.[1];
+    if(a.ActionType!==2 || a.ActionReason!==2 || !basics.has(a.Group) || !(p?.MoveCount>0))continue;
+    const player=[a.PlayerId,tokenZones.get(p.OriginZoneId)?.PlayerId,tokenZones.get(p.TargetZoneId)?.PlayerId].find(id=>id>0);
+    if(player)movers.set(a.Group,player);
+  }
   const stack:Frame[]=[];
   const events:CardEvent[]=[];
   let marker:{group:number,reason:number,target:number,card:number}|undefined;
@@ -38,6 +49,12 @@ export function statistics(raw:any, initial:any[], numeric:Record<string,string>
     const top=stack.at(-1);
     if(type!==2 && type!==301) marker=undefined;
     switch(type) {
+      case 5:{
+        const kind=basicTypes[p.Type-1];
+        const player=side(a.PlayerId>0?a.PlayerId:movers.get(g)??0);
+        if(kind && player!==null)counts[player][kind]++;
+        break;
+      }
       case 205:
         push("pending",card,card,p.UserId);
         if(p.UserId>0) owners.set(card,p.UserId);
@@ -95,15 +112,17 @@ export function statistics(raw:any, initial:any[], numeric:Record<string,string>
   }
   flush();
   events.sort((a,b)=>a.first-b.first);
-  return {events,cards:summarize(events)};
+  const totals=summarize(events,true);
+  return {events,cards:totals.filter(c=>c[1]),unidentified:totals.filter(c=>!c[1]),counts};
 }
 
-export function summarize(events:CardEvent[]):CardTotal[] {
+export function summarize(events:CardEvent[],includeUnidentified=false):CardTotal[] {
   const totals=new Map<string,CardTotal>();
   for(const e of events){
-    if(e.side===null||!e.key)continue;
-    const id=e.side+':'+e.key;
-    const t:CardTotal=totals.get(id)??[e.side,e.key,0,0,0,0];
+    if(e.side===null||(!includeUnidentified&&!e.key))continue;
+    const key=e.key??'';
+    const id=e.side+':'+key;
+    const t:CardTotal=totals.get(id)??[e.side,key,0,0,0,0];
     t[2]+=e.aura;t[3]+=e.life;t[4]+=Number(e.kind==='use');t[5]+=Number(e.kind==='cover');
     totals.set(id,t);
   }

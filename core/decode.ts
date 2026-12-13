@@ -38,16 +38,19 @@ export function decodeReplay(bytes:Uint8Array, hash:string) {
     otherSpecial=keys.filter((k:string)=>k.includes('_s_')&&!k.includes('_n_'));
     unclassified=keys.filter((k:string)=>!k.includes('_s_')&&!k.includes('_n_'));
   }
-  let first:number|null=null, turn:number|null=null, rebuilds=0;
-  const groups=new Set<number>();
+  let first:number|null=null, turn:number|null=null;
+  const rebuilds=[0,0];
+  const pendingRebuilds=[new Set<number>(),new Set<number>()];
   for(const r of records) {
     const b=r.GameState?.BoardStatus;
     if(b?.Turn>0)turn=b.Turn;
     if(b?.Turn===1 && b.TurnPlayer>0)first=b.TurnPlayer;
     const a=r.Action;
-    if(a?.PlayerId!==local)continue;
+    if(!a || !(local>0) || (a.PlayerId!==local && a.PlayerId!==other))continue;
+    const side=a.PlayerId===local?0:1;
+    const groups=pendingRebuilds[side];
     if((a.ActionType===1 && a.ActionReason===6)||(a.ActionType===2 && a.ActionReason===10003))groups.add(a.Group);
-    if(a.ActionType===3 && groups.delete(a.Group))rebuilds++;
+    if(a.ActionType===3 && groups.delete(a.Group))rebuilds[side]++;
   }
   const normal=group(local,257),special=group(local,261);
   const status=(owner:number,count:number)=>!count?'unknown':incomplete.has(owner)?'partial':'complete';
@@ -60,13 +63,15 @@ export function decodeReplay(bytes:Uint8Array, hash:string) {
     }
     return {types,costs};
   };
+  const stats=statistics(raw,cards,numeric);
   return {Hash:hash,Mine:mine,Opponent:opponent,
     MyCandidates:myCandidates,OpponentCandidates:opponentCandidates,IsDraft:players.length===2 && draft(myCandidates,mine)&&draft(opponentCandidates,opponent),
-    WentFirst:first===null||!(local>0)?null:first===local,Cycle:first===null||!(local>0)||!records.some(r=>r.Action)?null:1+rebuilds,FinalTurn:turn,
+    WentFirst:first===null||!(local>0)?null:first===local,Cycle:first===null||!(local>0)||!records.some(r=>r.Action)?null:1+rebuilds[0],FinalTurn:turn,
+    Rebuilds:rebuilds,
     Result:raw.IsInterrupted?'Interrupted':raw.IsDraw?'Draw':raw.Result?'Win':'Loss',
     Normal:normal,Special:special,OtherNormal:otherNormal,OtherSpecial:otherSpecial,
     Status:[status(local,normal.length+special.length),fromBot?'botConfig':status(other,otherNormal.length+otherSpecial.length)],
     Unclassified:unclassified,Metadata:[metadata(local),metadata(other)],
-    Cards:statistics(raw,cards,numeric).cards,Time:raw.Time};
+    Cards:stats.cards,Unidentified:stats.unidentified,BasicActions:stats.counts,Time:raw.Time};
 }
 export type Game=ReturnType<typeof decodeReplay>;

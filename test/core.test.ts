@@ -9,6 +9,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {ReplaySharing} from '../ui/sharing.ts';
 import {statistics} from '../core/statistics.ts';
+import {bars,barSeries,filterGroups,groupedBars} from '../ui/metrics.ts';
 import {gunzipSync} from 'node:zlib';
 
 test('draft selection, opening player, turn and identified committed play',()=>{
@@ -17,6 +18,7 @@ test('draft selection, opening player, turn and identified committed play',()=>{
   assert.equal(game.WentFirst,false);
   assert.equal(game.FinalTurn,12);
   assert.equal(game.Cycle,1);
+  assert.deepEqual(game.Rebuilds,[0,0]);
   assert.deepEqual(game.Normal,['na_01_yurina_o_n_1']);
   assert.deepEqual(game.Cards,[[0,'na_01_yurina_o_n_1',0,0,1,0]]);
 });
@@ -43,6 +45,108 @@ test('response suspension, net damage, and private basic-action cover',()=>{
     CardZones:[zone(4,1,258),zone(5,1,259),zone(6,2,263)]}},[],{});
   assert.deepEqual(result.cards,[[0,'attack',3,1,1,1],[1,'response',2,0,1,0]]);
   assert.ok(result.events.some(e=>e.kind==='cover' && e.key===null));
+  assert.deepEqual(result.unidentified,[[0,'',0,0,0,1]]);
+});
+test('basic actions use the actor of a matching move, regardless of record order',()=>{
+  const marker=(Group:number,Type:number,PlayerId=-1)=>({Action:{Group,PlayerId,ActionType:5,Payload:[21,{Type}]}});
+  const move=(Group:number,PlayerId:number,TokenType=1)=>({Action:{Group,PlayerId,ActionType:2,ActionReason:2,
+    Payload:[0,{OriginZoneId:1,TargetZoneId:2,TokenType,MoveCount:1}]}});
+  const game=analyze(encode({...fixture,LocalPlayerId:2,Records:[
+    move(1,2),marker(1,1),marker(2,2),move(2,1),move(2,1),marker(3,3,2),
+    marker(4,4),move(4,2,3),marker(5,5),move(5,2),marker(6,3)
+  ]}));
+  assert.deepEqual(game.BasicActions,[
+    {advance:1,retreat:0,recover:1,focus:1},
+    {advance:0,retreat:1,recover:0,focus:0}
+  ]);
+  assert.deepEqual(bars(game,0,'goddess','actionsStat'),[{value:3}]);
+  assert.deepEqual(bars(game,1,'goddess','retreat'),[{value:1}]);
+});
+test('damage bars combine original and Another cards, and keep totals per player',()=>{
+  const game=analyze(encode(fixture));
+  game.Mine='2,101';
+  game.Cards=[
+    [0,'na_01_yurina_o_n_1',1,2,1,0],
+    [0,'na_01_yurina_a1_n_3',3,1,2,1],
+    [0,'na_02_saine_o_n_1',0,2,1,0],
+    [1,'na_04_tokoyo_o_n_1',1,0,1,0]
+  ];
+  game.Unidentified=[[0,'',0,0,0,3],[1,'',0,0,1,0]];
+  assert.deepEqual(bars(game,0,'goddess','damageStat'),[{value:9},{goddess:2,value:2},{goddess:101,value:7}]);
+  assert.deepEqual(bars(game,0,'goddess','lifeStat').map(b=>b.value),[5,2,3]);
+  assert.deepEqual(bars(game,0,'goddess','auraStat').map(b=>b.value),[4,0,4]);
+  assert.deepEqual(bars(game,1,'goddess','damageStat').map(b=>b.value),[1,1,0]);
+  assert.deepEqual(bars(game,0,'goddess','coversStat'),[{value:4}]);
+  assert.deepEqual(bars(game,1,'goddess','usesStat'),[{value:2}]);
+  assert.deepEqual(bars(game,0,'card','coversStat'),[{card:'',value:3},{card:'na_01_yurina_a1_n_3',value:1}]);
+  assert.deepEqual(bars(game,0,'card','damageStat').map(b=>b.value),[4,3,2]);
+  assert.deepEqual(bars(game,1,'card','lifeStat'),[]);
+});
+test('goddess groups share one scale and reserve common actions for combined profiles',()=>{
+  const game=analyze(encode(fixture));
+  game.Cards=[[0,'na_01_yurina_o_n_1',3,2,1,0]];
+  game.BasicActions[1].advance=8;
+  const {sides,max}=groupedBars(game,'goddess',['damageStat','lifeStat','actionsStat']);
+  assert.equal(max,8);
+  assert.deepEqual(sides[0].map(row=>row.goddess),[undefined,1,2]);
+  assert.deepEqual(sides[0].map(row=>row.values),[
+    {damageStat:5,lifeStat:2,actionsStat:0},
+    {damageStat:5,lifeStat:2},
+    {damageStat:0,lifeStat:0}
+  ]);
+  assert.equal(sides[1][0].values.actionsStat,8);
+  assert.deepEqual(groupedBars(game,'goddess',['usesStat','coversStat']).sides.map(rows=>rows.length),[1,1]);
+  assert.deepEqual(groupedBars(game,'goddess',[]),{sides:[[],[]],max:1});
+});
+test('card groups rank by selected metrics in order and omit zero bars',()=>{
+  const game=analyze(encode(fixture));
+  game.Cards=[[0,'a',2,0,1,0],[0,'b',0,2,3,1],[0,'c',3,0,1,0],[0,'d',0,0,0,0],[1,'a',0,1,5,0]];
+  game.Unidentified=[[0,'',0,0,0,2]];
+  const {sides,max}=groupedBars(game,'card',['damageStat','usesStat','coversStat']);
+  assert.equal(max,5);
+  assert.deepEqual(sides[0].map(row=>row.card),['c','b','a','']);
+  assert.deepEqual(sides[0][1].values,{damageStat:2,usesStat:3,coversStat:1});
+  assert.deepEqual(sides[0][3].values,{coversStat:2});
+  assert.deepEqual(sides[1].map(row=>row.values),[{damageStat:1,usesStat:5}]);
+});
+test('only breakdowns with a visible parent are light, and spacing follows metric groups',()=>{
+  const row={values:{damageStat:7,lifeStat:3,auraStat:4,actionsStat:2,advance:2,usesStat:3,coversStat:1}};
+  const series=barSeries(row,['damageStat','lifeStat','auraStat','actionsStat','advance','usesStat','coversStat']);
+  assert.deepEqual(series.filter(b=>b.child).map(b=>b.key),['lifeStat','auraStat','advance']);
+  assert.deepEqual(series.filter(b=>b.joined).map(b=>b.key),['lifeStat','auraStat','advance']);
+  const standalone=barSeries({values:{lifeStat:3,auraStat:4,advance:2}},['lifeStat','auraStat','advance']);
+  assert.ok(standalone.every(b=>!b.child));
+  assert.deepEqual(standalone.map(b=>b.joined),[false,true,false]);
+});
+test('bar styling uses visible values on each card, including skipped metrics',()=>{
+  const keys=['damageStat','lifeStat','auraStat','usesStat'] as const;
+  assert.deepEqual(barSeries({values:{damageStat:4,auraStat:4}},[...keys]),[
+    {key:'damageStat',value:4,joined:false,child:false},
+    {key:'lifeStat',value:0,joined:true,child:true},
+    {key:'auraStat',value:4,joined:true,child:true}
+  ]);
+  assert.deepEqual(barSeries({values:{lifeStat:2,usesStat:1}},[...keys]),[
+    {key:'lifeStat',value:2,joined:false,child:false},
+    {key:'usesStat',value:1,joined:false,child:false}
+  ]);
+});
+test('selected damage breakdowns show zero only beside a visible card total',()=>{
+  const game=analyze(encode(fixture));
+  game.Cards=[[0,'life',0,4,1,0],[0,'aura',3,0,1,0],[0,'other',0,0,1,0]];
+  const keys=['damageStat','lifeStat','auraStat','usesStat'] as const;
+  const {sides,max}=groupedBars(game,'card',[...keys]);
+  const [life,aura,other]=sides[0];
+  assert.equal(max,4);
+  assert.deepEqual(sides[0].map(row=>barSeries(row,[...keys]).map(b=>b.value)),[
+    [4,4,0,1],[3,0,3,1],[1]
+  ]);
+  assert.deepEqual(barSeries(life,['damageStat','auraStat']).map(b=>b.value),[4,0]);
+  assert.deepEqual(barSeries(aura,['damageStat','lifeStat']).map(b=>b.value),[3,0]);
+  assert.deepEqual(barSeries(other,['damageStat','lifeStat','auraStat']),[]);
+  assert.deepEqual(barSeries(life,['auraStat']),[]);
+  assert.deepEqual(barSeries(aura,['lifeStat']),[]);
+  assert.deepEqual(barSeries(life,['lifeStat']),[{key:'lifeStat',value:4,joined:false,child:false}]);
+  assert.deepEqual(barSeries({values:{actionsStat:2}},['actionsStat','advance']).map(b=>b.value),[2]);
 });
 test('opt-in sharing client prepares and sends the matching compressed replay once',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sharing-test-'));
@@ -118,5 +222,24 @@ test('library worker recovers incomplete replays and deduplicates imports',async
 });
 test('opponent rebuilds and multiple return actions do not inflate local cycle',()=>{
   const rebuild=(id:number)=>[1,1,3].map(type=>({Action:{PlayerId:id,ActionType:type,Group:22,ActionReason:type===1?6:0}}));
-  assert.equal(analyze(encode({...fixture,Records:[...fixture.Records,...rebuild(2),...rebuild(1)]})).Cycle,2);
+  const game=analyze(encode({...fixture,Records:[...fixture.Records,...rebuild(2),...rebuild(1)]}));
+  assert.equal(game.Cycle,2);
+  assert.deepEqual(game.Rebuilds,[1,1]);
+});
+test('rebuilds are independent per player and appear below covers only in goddess stats',()=>{
+  const action=(PlayerId:number,Group:number,ActionType:number,ActionReason=0)=>({Action:{PlayerId,Group,ActionType,ActionReason}});
+  const game=analyze(encode({...fixture,LocalPlayerId:2,Records:[...fixture.Records,
+    action(1,7,1,6),action(2,7,2,10003),action(1,7,3),action(2,7,3),action(2,7,3),
+    action(1,8,2,10003),action(1,8,1,6),action(1,8,3),
+    action(2,9,1,6),action(1,9,3)
+  ]}));
+  assert.deepEqual(game.Rebuilds,[1,2]);
+  assert.equal(game.Cycle,2);
+  assert.deepEqual(filterGroups.goddess.at(-1),['usesStat','coversStat','rebuildsStat']);
+  assert.deepEqual(filterGroups.card.at(-1),['usesStat','coversStat']);
+  const {sides,max}=groupedBars(game,'goddess',['actionsStat','rebuildsStat']);
+  assert.equal(max,2);
+  assert.deepEqual(sides.map(rows=>rows.map(row=>row.values)),[
+    [{actionsStat:0,rebuildsStat:1}],[{actionsStat:0,rebuildsStat:2}]
+  ]);
 });

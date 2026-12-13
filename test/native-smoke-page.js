@@ -8,6 +8,15 @@
     } while (Date.now() < deadline);
     throw new Error(document.querySelector('.error')?.textContent || message);
   }
+  function checkExportFooter() {
+    const footer = document.querySelector('.sheet footer');
+    const credit = footer?.querySelector('small');
+    if (footer?.querySelector('b')?.textContent !== 'furuscope.com' ||
+        !credit?.textContent.includes('BakaFire,TOKIAME') ||
+        footer.textContent !== 'furuscope.com' + credit.textContent) {
+      throw new Error('Export footer should contain only the site and artwork credit');
+    }
+  }
   let failure = null;
   try {
     await window.__TAURI__.event.emit('native-smoke-stage', 'Waiting for fixture deck');
@@ -33,9 +42,37 @@
     }
     links.nextElementSibling.querySelector('button').click();
     await waitFor(() => !document.querySelector('.dialog'), 'Options did not close');
+    if (document.querySelector('.history .link')) throw new Error('Unexpected per-match export button');
+    document.querySelector('.deck-info .panel-heading button').click();
+    await waitFor(() => document.querySelectorAll('.sheet .deckhead').length === 2, 'Both decks should be exported');
+    checkExportFooter();
+    document.querySelector('.dialog.actions button:last-child').click();
+    await waitFor(() => !document.querySelector('.dialog'), 'Deck export did not close');
+    for (const tab of document.querySelectorAll('.statistics .tabs button')) {
+      tab.click();
+      await waitFor(() => tab.getAttribute('aria-pressed') === 'true', 'Stats tab did not activate');
+      const checks = [...document.querySelectorAll('.chart-filters input')];
+      if (checks.length < 3 || checks.some((input,i) => input.checked !== (i < 3))) {
+        throw new Error('Expected all three damage filters by default');
+      }
+      const result = document.querySelector('.graphs > .match-result');
+      if (result?.textContent !== 'Victory') throw new Error('Missing result inside scrollable graph');
+      document.querySelector('.statistics .panel-heading button').click();
+      const sheet = await waitFor(() => document.querySelector('.sheet'), 'Stats export did not open');
+      checkExportFooter();
+      if (sheet.querySelector('h3')?.textContent !== tab.textContent ||
+          sheet.querySelector('.match-result')?.textContent !== result.textContent ||
+          sheet.querySelector('input,button,.graphs') ||
+          sheet.querySelectorAll('.series').length !== document.querySelectorAll('.graphs .series').length) {
+        throw new Error('Stats export should show the active tab and full chart without controls');
+      }
+      document.querySelector('.dialog.actions button:last-child').click();
+      await waitFor(() => !document.querySelector('.dialog'), 'Stats export did not close');
+    }
     deck.click();
     await window.__TAURI__.event.emit('native-smoke-stage', 'Opening deck export');
     const copy = await waitFor(() => document.querySelector('.dialog.actions button'), 'Export dialog did not open');
+    checkExportFooter();
     copy.click();
     await window.__TAURI__.event.emit('native-smoke-stage', 'Waiting for clipboard export');
     await waitFor(() => !document.querySelector('.dialog.actions'), 'Clipboard export did not finish');
