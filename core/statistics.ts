@@ -3,13 +3,14 @@ import {Side,SIDES,opponentOf} from './game-rules.ts';
 
 type Frame = {scope:string,id:number,card:number,actor:number};
 export type CardTotal = [side:Side,key:string,aura:number,life:number,uses:number,covers:number];
-// MarkAnimation also includes unrelated UI marks. Only these four count.
-export type BasicCounts=Record<'advance'|'retreat'|'recover'|'focus',number>;
+// MarkAnimation also includes unrelated UI marks. Only basic actions count.
+export type BasicCounts=Record<'advance'|'retreat'|'recover'|'focus'|'breakaway',number>;
 const basicActions:Partial<Record<number,keyof BasicCounts>> = {
   [UIMarkType.Forward]: 'advance',
   [UIMarkType.Back]: 'retreat',
   [UIMarkType.Aura]: 'recover',
   [UIMarkType.Flare]: 'focus',
+  [UIMarkType.Breakaway]: 'breakaway',
 };
 export type CardEvent = {first:number,last:number,kind:'use'|'cover'|'damage',side:Side|null,
   target:Side|null,instance:number,key:string|null,aura:number,life:number};
@@ -21,7 +22,7 @@ export function statistics(raw:any, initial:any[], numeric:Record<string,string>
   const cardZones=zones(raw.InitData?.CardZones),tokenZones=zones(raw.InitData?.TokenZones);
   const actions=(raw.Records??[]).filter((r:any)=>r.Action).map((r:any)=>({...r.Action,index:r.Index??0}));
   const basics=new Set(actions.filter((a:any)=>a.ActionType===ActionType.MarkAnimation && a.Group).map((a:any)=>a.Group));
-  const counts:BasicCounts[]=SIDES.map(()=>({advance:0,retreat:0,recover:0,focus:0}));
+  const counts:BasicCounts[]=SIDES.map(()=>({advance:0,retreat:0,recover:0,focus:0,breakaway:0}));
   // The basic action marker often has PlayerId -1. Its token move can precede it.
   const movers=new Map<number,number>();
   for(const a of actions){

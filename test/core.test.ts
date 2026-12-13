@@ -193,13 +193,16 @@ test('basic actions use the actor of a matching move, regardless of record order
     Payload:[0,{OriginZoneId:1,TargetZoneId:2,TokenType:token,MoveCount:1}]}});
   const game=analyze(encode({...fixture,LocalPlayerId:2,Records:[
     move(1,2),marker(1,UIMarkType.Forward),marker(2,UIMarkType.Back),move(2,1),move(2,1),marker(3,UIMarkType.Aura,2),
-    marker(4,UIMarkType.Flare),move(4,2,3),marker(5,5),move(5,2),marker(6,UIMarkType.Aura)
+    marker(4,UIMarkType.Flare),move(4,2,3),marker(5,5),move(5,2),marker(6,UIMarkType.Aura),
+    move(7,1),marker(7,UIMarkType.Breakaway),marker(8,6),move(8,2)
   ]}));
   assert.deepEqual(game.BasicActions,[
-    {advance:1,retreat:0,recover:1,focus:1},
-    {advance:0,retreat:1,recover:0,focus:0}
+    {advance:1,retreat:0,recover:1,focus:1,breakaway:1},
+    {advance:0,retreat:1,recover:0,focus:0,breakaway:1}
   ]);
-  assert.deepEqual(bars(game,0,'goddess','actionsStat'),[{value:3}]);
+  assert.deepEqual(bars(game,0,'goddess','actionsStat'),[{value:4}]);
+  assert.deepEqual(bars(game,1,'goddess','actionsStat'),[{value:2}]);
+  assert.deepEqual(bars(game,0,'goddess','breakaway'),[{value:1}]);
   assert.deepEqual(bars(game,1,'goddess','retreat'),[{value:1}]);
 });
 test('damage bars combine original and Another cards, and keep totals per player',()=>{

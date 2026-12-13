@@ -26,7 +26,7 @@ export const GameReason = {
   ShuffleDeckDamage: 10003,
 } as const;
 
-export const UIMarkType = {Forward: 1, Back: 2, Aura: 3, Flare: 4} as const;
+export const UIMarkType = {Forward: 1, Back: 2, Aura: 3, Flare: 4, Breakaway: 5} as const;
 export const CardZone = {
   Deck: 257,
   Hand: 258,

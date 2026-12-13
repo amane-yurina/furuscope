@@ -4,7 +4,7 @@ import type {BasicCounts,CardTotal} from '../core/statistics.ts';
 import {baseGoddessId,goddessId,SIDES,type Side} from '../core/game-rules.ts';
 
 const damage=['damageStat','lifeStat','auraStat'] as const;
-const actions=['actionsStat','advance','retreat','recover','focus'] as const;
+const actions=['actionsStat','advance','retreat','recover','focus','breakaway'] as const;
 const cards=['usesStat','coversStat'] as const;
 export const filterGroups={
   goddess:[damage,actions,[...cards,'rebuildsStat']],
