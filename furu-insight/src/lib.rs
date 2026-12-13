@@ -1,8 +1,10 @@
-//! Read the five public board counters from Furuyoni Digital on Windows x64.
+//! Read board counters, local cards and public card observations on Windows x64.
 #[cfg(not(all(windows, target_arch = "x86_64")))]
 compile_error!("furu-insight requires Windows x64");
 
 mod cards;
+mod deck;
+pub use deck::{CardVisibility, DeckStatus, InitialDeck, NormalCard, SpecialCard, SpecialStatus};
 mod inference;
 pub use inference::HandPossibilities;
 mod process;

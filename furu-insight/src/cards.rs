@@ -1,3 +1,4 @@
+use crate::deck::{DeckHistory, InitialDeck, Observation, SpecialStatus};
 use crate::inference::{Counts, HandPossibilities, Inference, Movement};
 use crate::{process::Process, GameReader, OPPONENT};
 use std::{
@@ -11,7 +12,7 @@ static IDS: LazyLock<HashMap<u32, String>> =
 static NAMES: LazyLock<HashMap<String, Vec<String>>> =
     LazyLock::new(|| serde_json::from_str(include_str!("../../data/card-names.json")).unwrap());
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Card {
     pub id: u32,
     pub key: String,
@@ -31,7 +32,8 @@ impl Card {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum CardZone {
     Hand,
     Deck,
@@ -53,6 +55,8 @@ pub struct KnownCard {
 
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct MyCards {
+    /// Stable original selection, available after observing all seven and three cards.
+    pub initial_deck: Option<InitialDeck>,
     pub hand: Vec<Card>,
     pub deck: Vec<Card>,
     pub unknown_deck_count: usize,
@@ -117,6 +121,7 @@ pub struct CardSnapshot {
 
 #[derive(Default)]
 pub(crate) struct History {
+    deck: DeckHistory,
     inference: Inference,
     game: usize,
     seen: Vec<(i32, KnownCard)>,
@@ -126,6 +131,7 @@ pub(crate) struct History {
 impl History {
     fn update(&mut self, game: usize, visible: Vec<(i32, KnownCard)>) -> OpponentCards {
         if self.game != game {
+            self.deck = DeckHistory::default();
             self.seen.clear();
             self.inference = Inference::default();
             self.game = game;
@@ -264,6 +270,12 @@ struct Board<'a> {
     states: usize,
 }
 
+#[derive(Default)]
+struct Observations {
+    mine: Observation,
+    opponent: Vec<(i32, KnownCard)>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct PublicZones {
     counts: Counts,
@@ -375,7 +387,7 @@ impl Board<'_> {
         &self,
         log: usize,
         history: &History,
-        visible: &mut Vec<(i32, KnownCard)>,
+        observed: &mut Observations,
         zones: Option<PublicZones>,
         events: &mut Vec<Movement>,
     ) -> io::Result<usize> {
@@ -427,20 +439,27 @@ impl Board<'_> {
                     events.push(Movement::Reshuffle)
                 }
             }
+            let payload = self.p.pointer(action + 40)?;
             if kind != 206 {
+                if self.p.class_matches(payload, b"ShowCardPayload\0")? {
+                    observed.mine.public.insert(self.p.int(payload + 16)?);
+                }
                 continue;
             }
-            let payload = self.p.pointer(action + 40)?;
-            if !self.p.class_matches(payload, b"CardPayload\0")?
-                || self.p.int(payload + 64)? != opponent
-                || self.p.int(payload + 20)? != 0
-            {
+            if !self.p.class_matches(payload, b"CardPayload\0")? || self.p.int(payload + 20)? != 0 {
                 continue;
             }
             let instance = self.p.int(payload + 16)?;
             let id = self.p.int(payload + 24)?;
             if instance > 0 && id > 0 {
-                visible.push((
+                let user = self.p.int(payload + 64)?;
+                if user != opponent {
+                    if user > 0 {
+                        observed.mine.public.insert(instance);
+                    }
+                    continue;
+                }
+                observed.opponent.push((
                     instance,
                     KnownCard {
                         card: Card::new(id as u32),
@@ -498,7 +517,7 @@ impl Board<'_> {
         Ok(Some(card))
     }
 
-    fn read_deck(&self, me: &mut MyCards) -> io::Result<()> {
+    fn read_deck(&self, me: &mut MyCards, obs: &mut Observation) -> io::Result<()> {
         let deck = self.zone(DECK)?;
         if deck == 0 {
             return Ok(());
@@ -514,28 +533,30 @@ impl Board<'_> {
         }
         let owner = self.p.int(player + 132)?;
         let zone_id = self.p.int(deck + 40)?;
+        obs.before_deal = count == 7;
         // The selection list contains local instance IDs. Never walk the draw pile.
         for instance in self.p.ids(self.game + 96)? {
             let state = self.p.lookup(self.states, instance)?;
-            if state != 0
-                && owner > 0
-                && self.p.int(state + 20)? == owner
-                && self.p.int(state + 24)? == zone_id
-            {
+            if state != 0 && owner > 0 && self.p.int(state + 20)? == owner {
                 if let Some(card) = self.identity(instance, state)? {
-                    me.deck.push(card)
+                    if self.p.int(state + 24)? == zone_id {
+                        obs.zones.insert(instance, CardZone::Deck);
+                        me.deck.push(card.clone());
+                    }
+                    obs.selected.push((instance, card));
                 }
             }
         }
         if me.deck.len() > count as usize {
-            me.deck.clear()
+            me.deck.clear();
+            obs.zones.clear();
         }
         me.deck.sort_by_key(|c| c.id);
         me.unknown_deck_count = count as usize - me.deck.len();
         Ok(())
     }
 
-    fn read_playing(&self, visible: &mut Vec<(i32, KnownCard)>) -> io::Result<()> {
+    fn read_playing(&self, observed: &mut Observations) -> io::Result<()> {
         let view = self.zone(USING)?;
         if view == 0 {
             return Ok(());
@@ -543,7 +564,7 @@ impl Board<'_> {
         let (items, len) = self.p.list(view + 72)?;
         for i in 0..len {
             let item = self.p.pointer(items + i * 8)?;
-            if item == 0 || self.p.flag(item + 176)? != 0 || self.p.flag(item + 177)? != 0 {
+            if item == 0 || self.p.flag(item + 176)? != 0 {
                 continue;
             }
             let face = self.p.pointer(item + 64)?;
@@ -558,7 +579,12 @@ impl Board<'_> {
             let id = self.p.int(face + 64)?;
             let instance = self.p.int(item + 168)?;
             if id > 0 && instance > 0 && self.p.flag(face + 68)? == 1 {
-                visible.push((
+                if self.p.flag(item + 177)? == 1 {
+                    observed.mine.zones.insert(instance, CardZone::Playing);
+                    observed.mine.public.insert(instance);
+                    continue;
+                }
+                observed.opponent.push((
                     instance,
                     KnownCard {
                         card: Card::new(id as u32),
@@ -571,11 +597,10 @@ impl Board<'_> {
         Ok(())
     }
 
-    fn read(&self) -> io::Result<(MyCards, Vec<(i32, KnownCard)>)> {
+    fn read(&self, observed: &mut Observations) -> io::Result<MyCards> {
         let mut me = MyCards::default();
-        let mut visible = vec![];
-        self.read_deck(&mut me)?;
-        self.read_playing(&mut visible)?;
+        self.read_deck(&mut me, &mut observed.mine)?;
+        self.read_playing(observed)?;
         for key in [
             HAND,
             COVERED,
@@ -599,26 +624,39 @@ impl Board<'_> {
                     continue;
                 };
                 match key {
-                    HAND => me.hand.push(card),
-                    COVERED => me.covered.push(card),
-                    DISCARD => me.discard.push(card),
-                    ENHANCE => me.enhancements.push(card),
-                    SPECIAL => me.specials.push(KnownCard {
-                        card,
-                        zone: CardZone::Special,
-                        used: match self.p.int(state + 44)? {
-                            0 => Some(false),
-                            2 => Some(true),
-                            _ => None,
-                        },
-                    }),
+                    HAND | COVERED | DISCARD | ENHANCE => {
+                        let (zone, cards) = match key {
+                            HAND => (CardZone::Hand, &mut me.hand),
+                            COVERED => (CardZone::Covered, &mut me.covered),
+                            DISCARD => (CardZone::Discard, &mut me.discard),
+                            _ => (CardZone::Enhancement, &mut me.enhancements),
+                        };
+                        observed.mine.zones.insert(instance, zone);
+                        cards.push(card);
+                    }
+                    SPECIAL => {
+                        let (status, used) = match self.p.int(state + 44)? {
+                            0 => (SpecialStatus::Unused, Some(false)),
+                            2 => (SpecialStatus::Used, Some(true)),
+                            _ => (SpecialStatus::Unknown, None),
+                        };
+                        observed
+                            .mine
+                            .specials
+                            .push((instance, card.clone(), status));
+                        me.specials.push(KnownCard {
+                            card,
+                            zone: CardZone::Special,
+                            used,
+                        });
+                    }
                     _ => {
                         let zone = if key == OPPONENT | DISCARD {
                             CardZone::Discard
                         } else {
                             CardZone::Enhancement
                         };
-                        visible.push((
+                        observed.opponent.push((
                             instance,
                             KnownCard {
                                 card,
@@ -630,7 +668,7 @@ impl Board<'_> {
                 }
             }
         }
-        Ok((me, visible))
+        Ok(me)
     }
 }
 
@@ -660,27 +698,39 @@ impl GameReader {
             self.history = History::default();
             return Ok(None);
         }
-        let log = self.process.public_log(self.game_fields()?)?;
-        let mut revealed = Vec::new();
+        let fields = self.game_fields()?;
+        if fields == 0 {
+            return Ok(None);
+        }
+        let log = self.process.public_log(fields)?;
+        let mut observed = Observations::default();
         let counts = board.public_counts().ok().flatten();
         let mut events = Vec::new();
         let processed =
-            board.public_plays(log, &self.history, &mut revealed, counts, &mut events)?;
-        let result = board.read();
+            board.public_plays(log, &self.history, &mut observed, counts, &mut events)?;
+        let result = board.read(&mut observed);
         if game != self.game_zone()?
             || zones != self.process.pointer(game + 40)?
             || states != self.process.pointer(game + 80)?
         {
             return Ok(None);
         }
-        let (me, visible) = result?;
-        revealed.extend(visible);
+        let mut me = result?;
+        observed.mine.before_deal &= counts
+            .is_some_and(|z| z.counts.deck == 7 && z.counts.hand == 0 && z.counts.covered == 0)
+            && me.hand.is_empty()
+            && me.discard.is_empty()
+            && me.covered.is_empty()
+            && me.enhancements.is_empty()
+            && observed.opponent.is_empty()
+            && processed == 0;
         if log == 0 || log != self.history.log || processed < self.history.processed {
             events.push(Movement::Gap);
         }
         self.history.log = log;
         self.history.processed = processed;
-        let mut opponent = self.history.update(game, revealed);
+        let mut opponent = self.history.update(game, observed.opponent);
+        me.initial_deck = self.history.deck.update(observed.mine);
         if let Some(z) = counts.filter(|_| board.public_counts().ok().flatten() == counts) {
             opponent.hand = Some(self.history.inference.observe(
                 &self.history.seen,

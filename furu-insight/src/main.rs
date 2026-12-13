@@ -1,4 +1,4 @@
-use furu_insight::{Card, CardSnapshot, CardZone, GameReader, KnownCard, Snapshot};
+use furu_insight::{Card, CardSnapshot, CardVisibility, CardZone, GameReader, KnownCard, Snapshot};
 use std::io::{self, ErrorKind};
 use std::process::ExitCode;
 use std::thread;
@@ -27,6 +27,30 @@ fn names(cards: &[Card]) -> String {
 
 fn display_cards(cards: &CardSnapshot) {
     let me = &cards.me;
+    if let Some(deck) = &me.initial_deck {
+        let visibility = |state| match state {
+            CardVisibility::Revealed => "공개",
+            CardVisibility::Hidden => "미공개",
+            CardVisibility::Unknown => "공개 이력 미확인",
+        };
+        println!("[최초 덱 · 상대에게 공개된 정보]");
+        for c in &deck.normal {
+            println!(
+                "  {} · {:?} · {}",
+                c.card.korean_name(),
+                c.deck_status,
+                visibility(c.visibility)
+            );
+        }
+        for c in &deck.special {
+            println!(
+                "  {} · {:?} · {}",
+                c.card.korean_name(),
+                c.status,
+                visibility(c.visibility)
+            );
+        }
+    }
     println!(
         "[내 카드] 손패 {} | 덱 {} (미확인 {}장)",
         names(&me.hand),
