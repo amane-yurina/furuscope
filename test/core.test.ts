@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {ActionType,CardZone,TokenZone,TokenType,GameReason,UIMarkType} from '../core/replay-codes.ts';
+import {zoomForKey,ZOOM_LEVELS} from '../ui/preferences.ts';
 import {analyze} from '../core/replay.ts';
 import {unpack} from '../core/msgpack.ts';
 import {fixture,encode} from './fixture.ts';
@@ -15,6 +17,63 @@ import {appLanguage,indexArt,koreanCodes,resolveArt} from '../ui/art-index.ts';
 import {KoreanArt} from '../ui/korean-art.ts';
 import koArt from '../data/card-artwork-ko.json' with {type:'json'};
 import {setImmediate as tick} from 'node:timers/promises';
+
+test('zoom shortcuts follow the settings list, stop at either end and reset to 100%',()=>{
+  const levels=[75,90,100,110,125,150,175,200];
+  assert.deepEqual(ZOOM_LEVELS,levels);
+  for(const [i,value] of levels.entries()){
+    assert.equal(zoomForKey(value,'-'),levels[i-1]??value);
+    assert.equal(zoomForKey(value,'+'),levels[i+1]??value);
+    assert.equal(zoomForKey(value,'0'),100);
+  }
+});
+
+// Keep literal bytes and replay codes here so that a changed mapping fails independently.
+test('MessagePack reads fixed and variable lengths and skips extension payloads',()=>{
+  const read=(...bytes:number[])=>unpack(Uint8Array.from(bytes));
+  assert.deepEqual(read(0x94,0x7f,0xe0,0xff,0xa1,65),[127,-32,-1,'A']);
+  assert.equal(read(0x81,0xa1,65,0xcd,1,0).A,256);
+  assert.deepEqual(read(0xdd,0,0,0,1,0xc4,2,1,2),[Uint8Array.of(1,2)]);
+  assert.equal(read(0xdf,0,0,0,1,0xda,0,1,65,0xc3).A,true);
+  assert.deepEqual(read(0x93,0xd5,1,0,0,0xc7,1,2,0,0xc2),[null,null,false]);
+  assert.throws(()=>read(0xc7,1,2),/Truncated/);
+  assert.throws(()=>read(...Array(101).fill(0x91),0xc0),/Invalid nesting/);
+});
+
+test('wire attack and effect codes attribute damage until the scope closes',()=>{
+  const event=(ActionType:number,payload:object={},ActionReason=0)=>({
+    Action:{ActionType,PlayerId:2,Group:7,Payload:[0,payload],ActionReason}
+  });
+  const attack={AttackId:1,SourceCardId:10,OwnerId:1};
+  const loss=event(2,{TokenType:1,OriginZoneId:7,TargetZoneId:0,MoveCount:1},10000);
+  for(const start of [200,201]){
+    const result=statistics({LocalPlayerId:1,InitData:{
+      AllCardsData:{10:'attack',20:'effect'},TokenZones:[{ID:7,PlayerId:2,Type:513}]
+    },Records:[
+      event(start,attack),event(301,{DamageReason:10000}),loss,
+      event(304,{CardId:20,OwnerId:1}),loss,event(204,{EffectId:20}),loss,
+      event(202,{AttackId:1}),loss,
+      event(start,attack),event(11),loss,
+      event(start,attack),event(306),loss
+    ]},[],{});
+    assert.deepEqual(result.cards,[[0,'attack',0,2,0,0],[0,'effect',0,1,0,0]]);
+  }
+});
+
+test('only versions 0 and 4117 resolve numeric IDs for bot decks and declared cards',()=>{
+  for(const Version of [0,4117,4120,null]){
+    const supported=Version===0||Version===4117;
+    const game=analyze(encode({...fixture,InitData:{...fixture.InitData,CardZones:[],AllCardsData:{}},
+      MatchSetting:{Version,AiScript:true,BotCardList:[1,10]},
+      Records:[205,206].map(ActionType=>({Action:{ActionType,Payload:[1,{CardId:42,UserId:1,CardDataId:1}]}}))
+    }));
+    assert.deepEqual(game.OtherNormal,supported?['na_00_hajimari_a_n_1']:[]);
+    assert.deepEqual(game.OtherSpecial,supported?['na_00_hajimari_a_s_1']:[]);
+    assert.deepEqual(game.Unclassified,supported?[]:['#1','#10']);
+    assert.deepEqual(game.Cards,supported?[[0,'na_00_hajimari_a_n_1',0,0,1,0]]:[]);
+    assert.deepEqual(game.Unidentified,supported?[]:[[0,'',0,0,1,0]]);
+  }
+});
 
 test('art follows the app language and preserves replay versions',()=>{
   assert.equal(appLanguage('system','ko-KR'),'ko');
@@ -115,26 +174,26 @@ test('response suspension, net damage, and private basic-action cover',()=>{
   function action(type:number,payload:any={},group=0,reason=0){
     actions.push({Index:actions.length,Action:{ActionType:type,Payload:[1,payload],Group:group,ActionReason:reason}});
   }
-  const move=(from:number,to:number,count:number)=>action(2,{OriginZoneId:from,TargetZoneId:to,MoveCount:count,TokenType:1});
-  action(206,{CardId:10,UserId:1});move(2,0,3);move(0,2,1);move(3,0,1);
-  action(205,{CardId:20,UserId:2});move(3,0,1);action(206,{CardId:20,UserId:2});move(1,0,2);
-  action(1,{OriginZoneId:6,TargetZoneId:5,CardIds:[20]});move(2,0,1);action(11);move(1,0,9);
-  action(1,{OriginZoneId:4,TargetZoneId:5,CardIds:[10,-1]},8,3);action(5,{},8);
+  const move=(from:number,to:number,count:number)=>action(ActionType.MoveToken,{OriginZoneId:from,TargetZoneId:to,MoveCount:count,TokenType:TokenType.Normal});
+  action(ActionType.UpdateUsingCard,{CardId:10,UserId:1});move(2,0,3);move(0,2,1);move(3,0,1);
+  action(ActionType.DeclarePlayCard,{CardId:20,UserId:2});move(3,0,1);action(ActionType.UpdateUsingCard,{CardId:20,UserId:2});move(1,0,2);
+  action(ActionType.MoveCard,{OriginZoneId:6,TargetZoneId:5,CardIds:[20]});move(2,0,1);action(ActionType.ChangePhase);move(1,0,9);
+  action(ActionType.MoveCard,{OriginZoneId:4,TargetZoneId:5,CardIds:[10,-1]},8,GameReason.BasicActionCost);action(ActionType.MarkAnimation,{},8);
   const zone=(ID:number,PlayerId:number,Type:number)=>({ID,PlayerId,Type});
   const result=statistics({LocalPlayerId:1,Records:actions,InitData:{
-    AllCardsData:{10:'attack',20:'response'},TokenZones:[zone(1,1,514),zone(2,2,514),zone(3,2,513)],
-    CardZones:[zone(4,1,258),zone(5,1,259),zone(6,2,263)]}},[],{});
+    AllCardsData:{10:'attack',20:'response'},TokenZones:[zone(1,1,TokenZone.Aura),zone(2,2,TokenZone.Aura),zone(3,2,TokenZone.Life)],
+    CardZones:[zone(4,1,CardZone.Hand),zone(5,1,CardZone.Fold),zone(6,2,CardZone.FieldUsing)]}},[],{});
   assert.deepEqual(result.cards,[[0,'attack',3,1,1,1],[1,'response',2,0,1,0]]);
   assert.ok(result.events.some(e=>e.kind==='cover' && e.key===null));
   assert.deepEqual(result.unidentified,[[0,'',0,0,0,1]]);
 });
 test('basic actions use the actor of a matching move, regardless of record order',()=>{
-  const marker=(Group:number,Type:number,PlayerId=-1)=>({Action:{Group,PlayerId,ActionType:5,Payload:[21,{Type}]}});
-  const move=(Group:number,PlayerId:number,TokenType=1)=>({Action:{Group,PlayerId,ActionType:2,ActionReason:2,
-    Payload:[0,{OriginZoneId:1,TargetZoneId:2,TokenType,MoveCount:1}]}});
+  const marker=(Group:number,Type:number,PlayerId=-1)=>({Action:{Group,PlayerId,ActionType:ActionType.MarkAnimation,Payload:[21,{Type}]}});
+  const move=(Group:number,PlayerId:number,token:number=TokenType.Normal)=>({Action:{Group,PlayerId,ActionType:ActionType.MoveToken,ActionReason:GameReason.BasicAction,
+    Payload:[0,{OriginZoneId:1,TargetZoneId:2,TokenType:token,MoveCount:1}]}});
   const game=analyze(encode({...fixture,LocalPlayerId:2,Records:[
-    move(1,2),marker(1,1),marker(2,2),move(2,1),move(2,1),marker(3,3,2),
-    marker(4,4),move(4,2,3),marker(5,5),move(5,2),marker(6,3)
+    move(1,2),marker(1,UIMarkType.Forward),marker(2,UIMarkType.Back),move(2,1),move(2,1),marker(3,UIMarkType.Aura,2),
+    marker(4,UIMarkType.Flare),move(4,2,3),marker(5,5),move(5,2),marker(6,UIMarkType.Aura)
   ]}));
   assert.deepEqual(game.BasicActions,[
     {advance:1,retreat:0,recover:1,focus:1},
@@ -380,17 +439,22 @@ test('candidate filters match Another forms and require every selected goddess',
   assert.equal(matchesFilters(game,[1,2]),false);
 });
 test('opponent rebuilds and multiple return actions do not inflate local cycle',()=>{
-  const rebuild=(id:number)=>[1,1,3].map(type=>({Action:{PlayerId:id,ActionType:type,Group:22,ActionReason:type===1?6:0}}));
+  const rebuild=(id:number)=>[ActionType.MoveCard,ActionType.MoveCard,ActionType.ShuffleDeck].map(type=>({
+    Action:{PlayerId:id,ActionType:type,Group:22,ActionReason:type===ActionType.MoveCard?GameReason.ShuffleDeck:0}
+  }));
   const game=analyze(encode({...fixture,Records:[...fixture.Records,...rebuild(2),...rebuild(1)]}));
   assert.equal(game.Cycle,2);
   assert.deepEqual(game.Rebuilds,[1,1]);
 });
 test('rebuilds are independent per player and appear below covers only in goddess stats',()=>{
   const action=(PlayerId:number,Group:number,ActionType:number,ActionReason=0)=>({Action:{PlayerId,Group,ActionType,ActionReason}});
+  const moveCard=(player:number,group:number)=>action(player,group,ActionType.MoveCard,GameReason.ShuffleDeck);
+  const damage=(player:number,group:number)=>action(player,group,ActionType.MoveToken,GameReason.ShuffleDeckDamage);
+  const shuffle=(player:number,group:number)=>action(player,group,ActionType.ShuffleDeck);
   const game=analyze(encode({...fixture,LocalPlayerId:2,Records:[...fixture.Records,
-    action(1,7,1,6),action(2,7,2,10003),action(1,7,3),action(2,7,3),action(2,7,3),
-    action(1,8,2,10003),action(1,8,1,6),action(1,8,3),
-    action(2,9,1,6),action(1,9,3)
+    moveCard(1,7),damage(2,7),shuffle(1,7),shuffle(2,7),shuffle(2,7),
+    damage(1,8),moveCard(1,8),shuffle(1,8),
+    moveCard(2,9),shuffle(1,9)
   ]}));
   assert.deepEqual(game.Rebuilds,[1,2]);
   assert.equal(game.Cycle,2);

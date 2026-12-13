@@ -16,6 +16,22 @@ use std::{
 };
 use tauri::{Manager, State, WebviewWindow};
 
+// The shared JSON array of integers is also a Rust array expression.
+const ZOOM_LEVELS: &[u64] = &include!("../../data/zoom-levels.json");
+const DEFAULT_ZOOM_PERCENT: u64 = 100;
+const BASE_WINDOW_WIDTH: f64 = 1350.;
+const BASE_WINDOW_HEIGHT: f64 = 806.;
+
+#[test]
+fn zoom_matches_window_defaults() {
+    let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    let window = &config["app"]["windows"][0];
+    assert_eq!(window["width"].as_f64(), Some(BASE_WINDOW_WIDTH));
+    assert_eq!(window["height"].as_f64(), Some(BASE_WINDOW_HEIGHT));
+    assert!(ZOOM_LEVELS.contains(&DEFAULT_ZOOM_PERCENT));
+    assert!(ZOOM_LEVELS.windows(2).all(|pair| pair[0] < pair[1]));
+}
+
 type Result<T> = std::result::Result<T, String>;
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -59,7 +75,8 @@ fn store() -> Result<Store> {
         .ok()
         .map(|s| s.trim().trim_start_matches('\u{feff}').into())
         .unwrap_or_else(|| steam.join("steamapps/common/Furuyoni Digital/replay"));
-    let mut settings = json!({"Language":"system","Zoom":100,"Images":"","ShareReplays":null});
+    let mut settings =
+        json!({"Language":"system","Zoom":DEFAULT_ZOOM_PERCENT,"Images":"","ShareReplays":null});
     if let Ok(s) = fs::read_to_string(root.join("settings.json")) {
         if let Ok(Value::Object(obj)) = serde_json::from_str(s.trim_start_matches('\u{feff}')) {
             settings.as_object_mut().unwrap().extend(obj);
@@ -67,9 +84,9 @@ fn store() -> Result<Store> {
     }
     if !settings["Zoom"]
         .as_u64()
-        .is_some_and(|z| matches!(z, 75 | 90 | 100 | 110 | 125 | 150 | 175 | 200))
+        .is_some_and(|z| ZOOM_LEVELS.contains(&z))
     {
-        settings["Zoom"] = json!(100);
+        settings["Zoom"] = json!(DEFAULT_ZOOM_PERCENT);
     }
     if settings["ShareReplays"] == true && !root.join("tauri-sharing-consent").exists() {
         settings["ShareReplays"] = Value::Null;
@@ -267,7 +284,7 @@ fn link(name: String) -> Result<()> {
 }
 #[tauri::command]
 async fn zoom(window: WebviewWindow, value: u32) -> Result<()> {
-    if ![75, 90, 100, 110, 125, 150, 175, 200].contains(&value) {
+    if !ZOOM_LEVELS.contains(&u64::from(value)) {
         return Err("Invalid zoom".into());
     }
     let z = value as f64 / 100.;
@@ -277,8 +294,12 @@ async fn zoom(window: WebviewWindow, value: u32) -> Result<()> {
             let area = m.work_area();
             let scale = m.scale_factor();
             let size = tauri::PhysicalSize::new(
-                (1350. * z * scale).round().min(area.size.width as f64) as u32,
-                (806. * z * scale).round().min(area.size.height as f64) as u32,
+                (BASE_WINDOW_WIDTH * z * scale)
+                    .round()
+                    .min(area.size.width as f64) as u32,
+                (BASE_WINDOW_HEIGHT * z * scale)
+                    .round()
+                    .min(area.size.height as f64) as u32,
             );
             window.set_size(size).map_err(err)?;
             let pos = window.outer_position().map_err(err)?;

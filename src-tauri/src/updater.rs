@@ -12,7 +12,19 @@ fn versioned_exe(version: &str) -> String {
     format!("{RELEASES}/download/v{version}/furuscope.exe")
 }
 const KEY: Option<&str> = option_env!("FURUSCOPE_UPDATE_PUBLIC_KEY");
-const LIMIT: u64 = 150 * 1024 * 1024;
+const MAX_EXECUTABLE_BYTES: u64 = 150 * 1024 * 1024;
+const MAX_MANIFEST_BYTES: u64 = 16 * 1024;
+const SHA256_HEX_LENGTH: usize = 64;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+const MANIFEST_TIMEOUT: Duration = Duration::from_secs(15);
+const EXECUTABLE_TIMEOUT: Duration = Duration::from_secs(180);
+const HELPER_POLL_ATTEMPTS: usize = 300;
+const HELPER_POLL_INTERVAL: Duration = Duration::from_millis(50);
+const PARENT_EXIT_TIMEOUT_MS: u32 = 30_000;
+const REPLACE_ATTEMPTS: usize = 50;
+const REPLACE_RETRY_INTERVAL: Duration = Duration::from_millis(100);
+const STARTUP_POLL_ATTEMPTS: usize = 600;
+const STARTUP_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 pub fn portable() -> bool {
     use windows_sys::Win32::{
@@ -39,12 +51,12 @@ fn verify(raw: &[u8], key: &str, current: &str) -> Result<Option<(String, String
     let hash = field("sha256")?;
     let size = m["size"]
         .as_u64()
-        .filter(|n| (1..=LIMIT).contains(n))
+        .filter(|n| (1..=MAX_EXECUTABLE_BYTES).contains(n))
         .ok_or("Invalid size")?;
     let version = Version::parse(v).map_err(err)?;
     if !version.pre.is_empty()
         || !version.build.is_empty()
-        || hash.len() != 64
+        || hash.len() != SHA256_HEX_LENGTH
         || !hash.bytes().all(|c| c.is_ascii_hexdigit())
     {
         return Err("Invalid release".into());
@@ -76,14 +88,14 @@ fn download_release(key: &str, current: &str) -> Result<Option<Package>> {
     let client = reqwest::blocking::Client::builder()
         .user_agent(concat!("furuscope/", env!("CARGO_PKG_VERSION")))
         .https_only(true)
-        .connect_timeout(Duration::from_secs(8))
+        .connect_timeout(CONNECT_TIMEOUT)
         .build()
         .map_err(err)?;
-    let fetch = |url: String, max: u64, seconds| -> Result<Vec<u8>> {
+    let fetch = |url: String, max: u64, timeout: Duration| -> Result<Vec<u8>> {
         let mut data = Vec::new();
         client
             .get(url)
-            .timeout(Duration::from_secs(seconds))
+            .timeout(timeout)
             .send()
             .and_then(|r| r.error_for_status())
             .map_err(err)?
@@ -95,12 +107,16 @@ fn download_release(key: &str, current: &str) -> Result<Option<Package>> {
         }
         Ok(data)
     };
-    let manifest = fetch(latest_asset("version.json"), 16384, 15)?;
+    let manifest = fetch(
+        latest_asset("version.json"),
+        MAX_MANIFEST_BYTES,
+        MANIFEST_TIMEOUT,
+    )?;
     let Some((version, hash, size)) = verify(&manifest, key, current)? else {
         return Ok(None);
     };
     // Pin the executable to the verified tag even if a newer release appears.
-    let bytes = fetch(versioned_exe(&version), size, 180)?;
+    let bytes = fetch(versioned_exe(&version), size, EXECUTABLE_TIMEOUT)?;
     validate(&bytes, size, &hash)?;
     Ok(Some(Package {
         version,
@@ -141,14 +157,14 @@ pub fn install(app: tauri::AppHandle) -> Result<()> {
         .spawn()
         .map_err(err)?;
     // Keep the original app open until the helper has checked the staged files.
-    for _ in 0..300 {
+    for _ in 0..HELPER_POLL_ATTEMPTS {
         if child.try_wait().map_err(err)?.is_some() {
             return Err("Update helper exited".into());
         }
         if dir.path().join("verified").exists() {
             break;
         }
-        sleep(Duration::from_millis(50));
+        sleep(HELPER_POLL_INTERVAL);
     }
     if !dir.path().join("verified").exists() {
         let _ = child.kill();
@@ -172,7 +188,7 @@ fn wait_parent(pid: u32) -> Result<()> {
         if h.is_null() {
             return Ok(());
         }
-        let status = WaitForSingleObject(h, 30000);
+        let status = WaitForSingleObject(h, PARENT_EXIT_TIMEOUT_MS);
         CloseHandle(h);
         if status != WAIT_OBJECT_0 {
             return Err("Parent still running".into());
@@ -189,12 +205,12 @@ fn stage(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
 }
 
 fn replace(path: &Path, mut file: tempfile::NamedTempFile) -> Result<()> {
-    for _ in 0..50 {
+    for _ in 0..REPLACE_ATTEMPTS {
         match file.persist(path) {
             Ok(_) => return Ok(()),
             Err(e) => {
                 file = e.file;
-                sleep(Duration::from_millis(100));
+                sleep(REPLACE_RETRY_INTERVAL);
             }
         }
     }
@@ -251,14 +267,14 @@ fn apply() -> Result<()> {
     let _ = fs::remove_file(dir.join("payload"));
     let result = swap(&target, &old, &bytes, || {
         let mut child = launch("--updated")?;
-        for _ in 0..600 {
+        for _ in 0..STARTUP_POLL_ATTEMPTS {
             if dir.join("ready").exists() {
                 return Ok(());
             }
             if child.try_wait().map_err(err)?.is_some() {
                 break;
             }
-            sleep(Duration::from_millis(100));
+            sleep(STARTUP_POLL_INTERVAL);
         }
         if child.try_wait().map_err(err)?.is_none() {
             child.kill().map_err(err)?;

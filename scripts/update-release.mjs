@@ -3,6 +3,7 @@ import {existsSync,readFileSync,writeFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {join} from 'node:path';
 
+const MAX_EXECUTABLE_BYTES=150*1024*1024;
 const ci=process.env.GITHUB_ACTIONS==='true'||process.env.CI==='true';
 const packaging=process.argv[2]==='package';
 const pub='io0U/Y99lfnLmqQSrwyc9R/8W8Ef24GKlGDlYIrpVms=';
@@ -36,7 +37,7 @@ if(packaging){
 }
 const bytes=readFileSync(join(dir,'furuscope.exe'));
 const size=bytes.length;
-if(!size||size>150*1024*1024||!bytes.includes(pub))throw Error('Unexpected executable or update public key');
+if(!size||size>MAX_EXECUTABLE_BYTES||!bytes.includes(pub))throw Error('Unexpected executable or update public key');
 const sha256=createHash('sha256').update(bytes).digest('hex');
 const manifest={version,size,sha256};
 if(!packaging){

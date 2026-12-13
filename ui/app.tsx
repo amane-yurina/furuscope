@@ -6,13 +6,29 @@ import goddesses from '../data/goddesses.json';
 import titles from '../data/card-names.json';
 import printed from '../data/card-types.json';
 import type {Game} from '../core/replay.ts';
+import {anotherForm,baseGoddessId,DRAFT_CANDIDATE_COUNT,SIDES,type Side} from '../core/game-rules.ts';
+import {CardMainType,CardSubType} from '../core/replay-codes.ts';
+import {ZOOM_LEVELS} from './preferences.ts';
 import {journal as api} from './journal.ts';
 import {matchesFilters} from './library.ts';
 import {useUpdates} from './updates.tsx';
 import {Statistics,StatisticsGraph,type StatisticsView} from './statistics.tsx';
 import {cardGoddess} from './metrics.ts';
 const credit='ふるよに再演コモンズ/BakaFire,TOKIAME';
-const palette=['transparent','#b9100f','#099f32','#635bd8'];
+const palette:Record<number,string>={
+  0:'transparent',
+  [CardMainType.Attack]:'#b9100f',
+  [CardMainType.Enhance]:'#099f32',
+  [CardMainType.Action]:'#635bd8',
+};
+const INNEALRA_ID=26;
+// Catalog index zero is reserved.
+const filterIds=goddesses.ko.map((_,id)=>id).slice(1);
+const exportWidthPx={statistics:640,bothDecks:832,singleDeck:420};
+const jpegOptions={quality:.92,pixelRatio:2,backgroundColor:'white'};
+const previewLayout={marginPx:4,maxLeft:.68,offsetX:.27,maxTop:.2};
+const MS_PER_SECOND=1000;
+const MS_PER_DAY=24*60*60*MS_PER_SECOND;
 const onWindows=navigator.userAgent.includes('Windows');
 function TitleBar({options,label}:{options?:()=>void,label:(key:string)=>string}){
   const win=window.__TAURI__.window.getCurrentWindow();
@@ -40,7 +56,7 @@ function SharingLog(){
     <textarea ref={area} readOnly aria-label="Sharing log" rows={10} style={{width:'100%'}} value={value.text}/>
   </>;
 }
-type ExportTarget={kind:'deck',game:Game,side?:number}|{kind:'statistics',view:StatisticsView};
+type ExportTarget={kind:'deck',game:Game,side?:Side}|{kind:'statistics',view:StatisticsView};
 function App(){
   const [state,update]=useState<any>(null),[filters,filter]=useState<number[]>([]),[key,select]=useState(''),[hash,open]=useState('');
   const updates=useUpdates(onWindows&&!!state);
@@ -92,14 +108,19 @@ function App(){
   const art=(key:string)=>api.art(key,code,null).url;
   const progress=[state.artStatus==='imagesReady'&&state.koreanStatus?null:t(state.artStatus,state.downloadMB),
     state.koreanStatus&&t(state.koreanStatus,state.koreanDone,state.koreanTotal)].filter(Boolean).join(' · ');
-  function name(id:number){return (goddesses[code][id%100]??String(id))+(id>=100?' A'+Math.floor(id/100):'');}
+  function name(id:number){
+    const form=anotherForm(id);
+    return (goddesses[code][baseGoddessId(id)]??String(id))+(form>0?' A'+form:'');
+  }
   function face(id:number){
-    const base=String(id%100).padStart(2,'0'),url=(id>=100 && art('portrait_'+base+'_a'+Math.floor(id/100)))||art('portrait_'+base+(id%100===26?'_o1':''));
+    const baseId=baseGoddessId(id),form=anotherForm(id);
+    const portrait='portrait_'+String(baseId).padStart(2,'0');
+    const url=(form>0 && art(portrait+'_a'+form))||art(portrait+(baseId===INNEALRA_ID?'_o1':''));
     return url?<img className="face" src={url} alt=""/>:<span className="face">{name(id).slice(0,1)}</span>;
   }
   function names(list:string,active=list){return <span className="names">{list.split(',').map(n=><span key={n} className={active.split(',').includes(n)?'':'dim'}>{face(+n)} {name(+n)}</span>)}</span>;}
-  function dot(pair:number[]=[]){const [a,b]=pair;return <i className="dot" style={{border:a?'':'1px solid #778',background:b?'linear-gradient(120deg,'+palette[a]+' 50%,'+(b===1?'#c326c4':'#fdf8b4')+' 50%)':palette[a]}}/>;}
-  function typeOf(g:Game,k:string,side:number){
+  function dot(pair:number[]=[]){const [a,b]=pair;return <i className="dot" style={{border:a?'':'1px solid #778',background:b?'linear-gradient(120deg,'+palette[a]+' 50%,'+(b===CardSubType.Reaction?'#c326c4':'#fdf8b4')+' 50%)':palette[a]}}/>;}
+  function typeOf(g:Game,k:string,side:Side){
     const types=g.Metadata[side].types;
     return (Object.hasOwn(types,k)?types[k]:printed[k])??[];
   }
@@ -111,7 +132,10 @@ function App(){
       onMouseEnter:(e:React.MouseEvent)=>{
         if(share)return;
         const rect=e.currentTarget.getBoundingClientRect();
-        hover({key:k,version:g.MatchVersion,left:Math.max(4,Math.min(innerWidth*.68,rect.left-innerWidth*.27)),top:Math.max(4,Math.min(innerHeight*.2,rect.top))});
+        const {marginPx,maxLeft,offsetX,maxTop}=previewLayout;
+        hover({key:k,version:g.MatchVersion,
+          left:Math.max(marginPx,Math.min(innerWidth*maxLeft,rect.left-innerWidth*offsetX)),
+          top:Math.max(marginPx,Math.min(innerHeight*maxTop,rect.top))});
       },
       onMouseLeave:()=>hover(null)
     };
@@ -122,31 +146,35 @@ function App(){
     return <div className="chart-card" {...props}>
       {url?<img src={url} alt=""/>:face(cardGoddess(k))}<span>{titles[k]?.[index]||k}</span></div>;
   }
-  function strip(g:Game,k:string,i:number,side:number,value?:number|string){
+  function strip(g:Game,k:string,i:number,side:Side,value?:number|string){
     const {url,...props}=cardProps(g,k);
     return <div key={k+i} className="strip" {...props}>
       {face(cardGoddess(k))}<div className="caption" style={{backgroundImage:'linear-gradient(90deg,#000d,transparent)'+(url?',url('+url+')':'')}}>
       {dot(typeOf(g,k,side))}<strong>{titles[k]?.[index]||k}</strong>{value!==undefined&&<span className="cost">{value}</span>}</div></div>;
   }
-  function deck(g:Game,side:number,exporting=false,both=false){
+  function deck(g:Game,side:Side,exporting=false,both=false){
     const active=side?g.Opponent:g.Mine,trio=side?g.OpponentCandidates:g.MyCandidates;
     const heading=both?[...active.split(','),...trio.split(',').filter(n=>!active.split(',').includes(n))].join(','):active;
     return <div key={side}><div>
       {!exporting&&<b>{t(side?'opponentCard':'myCard')}</b>}
       {both&&<b>{t(side?'other':'mine')}</b>}<div className="deckhead">{names(heading,active)}{!exporting&&<button className="link" onClick={()=>exportGame({kind:'deck',game:g,side})}>📤 {t('export')}</button>}</div>
       {g.Status[side]!=='complete'&&<small>{t(g.Status[side])}</small>}</div>
-      {[side?g.OtherNormal:g.Normal,side?g.OtherSpecial:g.Special,...(side&&g.Unclassified.length?[g.Unclassified]:[])].map((cards,kind)=>{
+      {[
+        {kind:'normal',cards:side?g.OtherNormal:g.Normal},
+        {kind:'special',cards:side?g.OtherSpecial:g.Special},
+        ...(side&&g.Unclassified.length?[{kind:'unknown',cards:g.Unclassified}]:[])
+      ].map(({cards,kind})=>{
         const counts=new Map<string,number>();for(const k of cards){const p=JSON.stringify(typeOf(g,k,side));counts.set(p,(counts.get(p)||0)+1);}
-        return <section key={kind}><div className="section">{t(['normal','special','unknown'][kind])}<small>{[...counts].map(([p,n])=><span key={p}>{dot(JSON.parse(p))} {n} </span>)}</small></div>
-          <div>{cards.map((k,i)=>strip(g,k,i,side,kind===1?(g.Metadata[side].costs[k]??'?'):undefined))}</div></section>;})}</div>;
+        return <section key={kind}><div className="section">{t(kind)}<small>{[...counts].map(([p,n])=><span key={p}>{dot(JSON.parse(p))} {n} </span>)}</small></div>
+          <div>{cards.map((k,i)=>strip(g,k,i,side,kind==='special'?(g.Metadata[side].costs[k]??'?'):undefined))}</div></section>;})}</div>;
   }
   async function sendImage(copy:boolean){
     const node=sheet.current!;
     await Promise.all([...node.querySelectorAll('img')].map(img=>img.decode().catch(()=>{})));
-    const image=await toJpeg(node,{quality:.92,pixelRatio:2,backgroundColor:'white'});
+    const image=await toJpeg(node,jpegOptions);
     await api.export(image,copy);exportGame(null);
   }
-  function days(ts:number){const date=new Date(ts*1000),now=new Date(),day=(d:Date)=>Date.UTC(d.getFullYear(),d.getMonth(),d.getDate());return Math.max(0,(day(now)-day(date))/86400000);}
+  function days(ts:number){const date=new Date(ts*MS_PER_SECOND),now=new Date(),day=(d:Date)=>Date.UTC(d.getFullYear(),d.getMonth(),d.getDate());return Math.max(0,(day(now)-day(date))/MS_PER_DAY);}
   const outcome=(g:Game)=>t(({Win:'win',Loss:'loss',Draw:'draw',Interrupted:'interrupt'})[g.Result]);
   const save=(v:object)=>run(api.settings(v));
   const graphDisplay={t,face,name,cardLabel};
@@ -157,14 +185,14 @@ function App(){
     <nav><button onClick={()=>run(api.files())}>↧ {t('import')}</button><button onClick={()=>run(api.folder())}>▱ {t('folder')}</button><button onClick={()=>run(api.refresh())}>↻ {t('refresh')}</button><small className="nav-status">{progress}</small></nav>
     {error&&<button className="error" onClick={()=>fail('')}>{error} ×</button>}
     <div className="columns"><article><div className="filters"><button className={!filters.length?'picked':''} onClick={()=>filter([])}>ALL</button>
-    {Array.from({length:26},(_,i)=>i+1).map(id=><button key={id} title={name(id)} aria-label={name(id)} className={filters.includes(id)?'picked':filters.length?'dim':''} onClick={()=>filter(filters.includes(id)?filters.filter(n=>n!==id):[...filters,id].slice(-3))}>{face(id)}</button>)}</div>
+    {filterIds.map(id=><button key={id} title={name(id)} aria-label={name(id)} className={filters.includes(id)?'picked':filters.length?'dim':''} onClick={()=>filter(filters.includes(id)?filters.filter(n=>n!==id):[...filters,id].slice(-DRAFT_CANDIDATE_COUNT))}>{face(id)}</button>)}</div>
     {[...groups].map(([k,items])=>{const w=items.filter(x=>x.Result==='Win').length,l=items.filter(x=>x.Result==='Loss').length;
       return <button key={k} ref={k===activeKey?selectedGroup:null} className={'row line '+(k===activeKey?'selected':'')} onClick={()=>{select(k);open(items[0].Hash);}}>{names(k)}<b className="right">{w}-{l}</b><i className="ring" style={{background:w+l?'conic-gradient(#86d0d3 '+(w/(w+l)*100)+'%,#ca8887 0)':'#dfe7e7'}}/></button>;})}
     {state.replayLoading?<span className="replay-spinner" role="status" aria-label={t('loadingReplays')}/>:!groups.size&&t('noGames')}</article>
     <div className="middle"><article className="deck-info" key={game?.Hash}><h3 className="panel-heading">{t('deckInfo')}
       {game&&<button className="link" onClick={()=>exportGame({kind:'deck',game})}>📤 {t('export')}</button>}
     </h3>
-    {game?<div className="two">{[0,1].map(side=>deck(game,side))}</div>:!state.replayLoading&&t('noGames')}</article>
+    {game?<div className="two">{SIDES.map(side=>deck(game,side))}</div>:!state.replayLoading&&t('noGames')}</article>
     <article className="history"><h3>{t('myGames')}</h3>{games.map(g=><div tabIndex={0} role="button" key={g.Hash} ref={g===game?selectedMatch:null} className={'row '+(g===game?'selected':'')} onKeyDown={e=>{if(e.key==='Enter')open(g.Hash);}} onClick={()=>open(g.Hash)}>
     <div className="line"><span>vs.</span>{names(g.OpponentCandidates,g.Opponent)}<small className="right">{t(days(g.Time)===1?'oneDayAgo':'daysAgo',days(g.Time))}</small></div>
     <span className="sub">{g.WentFirst===null?'?':t(g.WentFirst?'wentFirst':'wentSecond')} · {t('cycleTurn',g.Cycle??'?',g.FinalTurn??'?')} · {outcome(g)}</span></div>)}</article></div>
@@ -177,7 +205,7 @@ function App(){
         <button onClick={()=>save({ShareReplays:true})}>{t('replaySharingAccept')}</button>
       </div></div></div>}
     {options&&<div className="modal"><div className="dialog"><h3>{t('options')}</h3><label>{t('language')}<select value={pref.Language} onChange={e=>save({Language:e.target.value})}>{['system','ko','ja','en'].map((v,i)=><option key={v} value={v}>{[t('systemLanguage'),'한국어','日本語','English'][i]}</option>)}</select></label>
-      <label>{t('zoom')}<select value={pref.Zoom} onChange={e=>save({Zoom:+e.target.value})}>{[75,90,100,110,125,150,175,200].map(n=><option key={n} value={n}>{n}%</option>)}</select></label>
+      <label>{t('zoom')}<select value={pref.Zoom} onChange={e=>save({Zoom:+e.target.value})}>{ZOOM_LEVELS.map(n=><option key={n} value={n}>{n}%</option>)}</select></label>
       {updates(code,true)}
       <div className="sharing-option">
         <label><input type="checkbox" checked={pref.ShareReplays===true} onChange={e=>save({ShareReplays:e.target.checked})}/>{t('replaySharingEnable')}</label>
@@ -193,11 +221,11 @@ function App(){
       </div>
       <p><button onClick={()=>settings(false)}>{t('close')}</button></p></div></div>}
     {share&&<><div className="modal"><div className="dialog actions"><button onClick={()=>run(sendImage(true))}>{t('copyImage')}</button><button onClick={()=>run(sendImage(false))}>{t('saveJpeg')}</button><button onClick={()=>exportGame(null)}>{t('close')}</button></div></div>
-    <div className="export" aria-hidden="true"><div ref={sheet} className="sheet" style={{width:share.kind==='statistics'?640:share.side===undefined?832:420}}>
+    <div className="export" aria-hidden="true"><div ref={sheet} className="sheet" style={{width:share.kind==='statistics'?exportWidthPx.statistics:share.side===undefined?exportWidthPx.bothDecks:exportWidthPx.singleDeck}}>
       {share.kind==='statistics'?<>
         <h3>{t(share.view.tab+'Statistics')}</h3>
         <StatisticsGraph {...graphDisplay} {...share.view}/>
-      </>:<div className={share.side===undefined?'two':''}>{(share.side===undefined?[0,1]:[share.side]).map(s=>deck(share.game,s,true,share.side===undefined))}</div>}
+      </>:<div className={share.side===undefined?'two':''}>{(share.side===undefined?SIDES:[share.side]).map(s=>deck(share.game,s,true,share.side===undefined))}</div>}
       <footer><b>furuscope.com</b><small>{credit}{code==='ko'?' · YoniCodex':''}</small></footer>
     </div></div></>}
   </div>;

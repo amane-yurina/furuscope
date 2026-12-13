@@ -1,3 +1,4 @@
+import {KOREAN_PRINTING_VERSION} from '../core/replay-codes.ts';
 import names from '../data/card-names.json' with {type:'json'};
 import korean from '../data/card-artwork-ko.json' with {type:'json'};
 
@@ -48,7 +49,7 @@ export function resolveArt(base:ReturnType<typeof indexArt>,translated:Map<strin
   const path=base.paths[key],edition=base.editions[key];
   if(lang!=='ko'||base.overrides.has(key))return {path,edition};
   const exact=translated.get(key);
-  if(version===4117&&exact)return {path:exact,edition:undefined};
+  if(version===KOREAN_PRINTING_VERSION&&exact)return {path:exact,edition:undefined};
   if(path&&!edition)return {path,edition};
   // A replay code can refer to both Shinmaku and Reprint. Never infer the
   // printing from the code prefix or treat an unknown version as 4117.

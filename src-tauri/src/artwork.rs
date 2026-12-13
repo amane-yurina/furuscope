@@ -7,6 +7,18 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const DOWNLOAD_BUFFER_BYTES: usize = 64 * 1024;
+const BYTES_PER_MIB: usize = 1024 * 1024;
+const PROGRESS_INTERVAL_BYTES: usize = 4 * BYTES_PER_MIB;
+const EXTRACTING: i32 = -1;
+
+// faces.json centers and the square crop use the same reference coordinate system.
+const FACE_REFERENCE_WIDTH: u32 = 78;
+const FACE_REFERENCE_HEIGHT: u32 = 96;
+const FACE_CROP_WIDTH: u32 = 28;
+const PORTRAIT_SIZE_PX: u32 = 138;
+
 #[tauri::command]
 pub fn art_files(app: AppHandle, s: State<Store>) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut roots = vec![s.root.join("commons-cards")];
@@ -66,14 +78,14 @@ fn install(app: AppHandle, root: PathBuf) -> Result<()> {
         let mut out = File::create(&p).map_err(err)?;
         let mut res = reqwest::blocking::Client::builder()
             .timeout(None)
-            .connect_timeout(std::time::Duration::from_secs(30))
+            .connect_timeout(CONNECT_TIMEOUT)
             .build()
             .map_err(err)?
             .get("https://df32weruywl84.cloudfront.net/furuyoni_commons_re.zip")
             .send()
             .and_then(|r| r.error_for_status())
             .map_err(err)?;
-        let mut buf = [0; 65536];
+        let mut buf = [0; DOWNLOAD_BUFFER_BYTES];
         let mut total = 0;
         let mut last = 0;
         let _ = app.emit("art-progress", 0);
@@ -84,15 +96,15 @@ fn install(app: AppHandle, root: PathBuf) -> Result<()> {
             }
             out.write_all(&buf[..n]).map_err(err)?;
             total += n;
-            if total - last >= 4 * 1048576 {
+            if total - last >= PROGRESS_INTERVAL_BYTES {
                 last = total;
-                let _ = app.emit("art-progress", total / 1048576);
+                let _ = app.emit("art-progress", total / BYTES_PER_MIB);
             }
         }
         drop(out);
         File::open(p).map_err(err)?
     };
-    let _ = app.emit("art-progress", -1);
+    let _ = app.emit("art-progress", EXTRACTING);
     let mut zip = zip::ZipArchive::new(file).map_err(err)?;
     let catalog: HashMap<String, Vec<String>> =
         serde_json::from_str(include_str!("../../data/card-names.json")).map_err(err)?;
@@ -159,15 +171,17 @@ fn install(app: AppHandle, root: PathBuf) -> Result<()> {
         let mut bytes = Vec::new();
         f.read_to_end(&mut bytes).map_err(err)?;
         let im = image::load_from_memory(&bytes).map_err(err)?;
-        let w = (im.width() * 28 / 78).max(1).min(im.height());
-        let left = (im.width() as f64 * x / 78. - w as f64 / 2.)
+        let w = (im.width() * FACE_CROP_WIDTH / FACE_REFERENCE_WIDTH)
+            .max(1)
+            .min(im.height());
+        let left = (im.width() as f64 * x / f64::from(FACE_REFERENCE_WIDTH) - w as f64 / 2.)
             .round()
             .clamp(0., (im.width() - w) as f64) as u32;
-        let top = (im.height() as f64 * y / 96. - w as f64 / 2.)
+        let top = (im.height() as f64 * y / f64::from(FACE_REFERENCE_HEIGHT) - w as f64 / 2.)
             .round()
             .clamp(0., (im.height() - w) as f64) as u32;
         im.crop_imm(left, top, w, w)
-            .thumbnail(138, 138)
+            .thumbnail(PORTRAIT_SIZE_PX, PORTRAIT_SIZE_PX)
             .save(dir.join(format!("portrait_{key}.png")))
             .map_err(err)?;
     }

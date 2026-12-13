@@ -3,6 +3,10 @@ import {appLanguage,indexArt,koreanCodes,resolveArt} from './art-index.ts';
 import {KoreanArt} from './korean-art.ts';
 import {ReplaySharing} from './sharing.ts';
 import type {Game} from '../core/decode.ts';
+import {zoomForKey} from './preferences.ts';
+
+const MAX_LOG_LINES=1000;
+const REPLAY_SCAN_INTERVAL_MS=5000;
 const native=window.__TAURI__;
 const invoke=native.core.invoke;
 declare const SHARING_DEBUG:boolean;
@@ -13,7 +17,7 @@ function createLog(){
     write(message:string,id?:string){
       if(id)account=id;
       lines.push('['+new Date().toTimeString().slice(0,8)+'] '+message);
-      if(lines.length>1000)lines.shift();
+      if(lines.length>MAX_LOG_LINES)lines.shift();
       events.dispatchEvent(new Event('log'));
     },
     snapshot:()=>({account,text:lines.join('\n')}),
@@ -100,12 +104,12 @@ const ready=(async()=>{
   });
   await invoke('zoom',{value:config.settings.Zoom});
   artwork=await readArtwork();void images().catch(console.error);
-  void refresh().catch(console.error);setInterval(()=>void enqueueScan().catch(console.error),5000);
+  void refresh().catch(console.error);setInterval(()=>void enqueueScan().catch(console.error),REPLAY_SCAN_INTERVAL_MS);
 })();
 window.addEventListener('keydown',e=>{
   if(!config||!(e.ctrlKey||e.metaKey)||!['+','=','-','0'].includes(e.key))return;
-  e.preventDefault();const levels=[75,90,100,110,125,150,175,200];
-  void configure({Zoom:e.key==='0'?100:levels[Math.max(0,Math.min(7,levels.indexOf(config.settings.Zoom)+(e.key==='-'?-1:1)))]});
+  e.preventDefault();
+  void configure({Zoom:zoomForKey(config.settings.Zoom,e.key)});
 });
 export const journal={
   debug,

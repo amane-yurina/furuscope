@@ -12,12 +12,15 @@ use std::{
 };
 use tauri::{AppHandle, Manager, State};
 
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 const MANIFEST: &[u8] = include_bytes!("../../data/card-artwork-ko.json");
 static ART: LazyLock<Value> = LazyLock::new(|| serde_json::from_slice(MANIFEST).unwrap());
 static CLIENT: LazyLock<Result<Client>> = LazyLock::new(|| {
     Client::builder()
-        .timeout(Duration::from_secs(30))
-        .connect_timeout(Duration::from_secs(8))
+        .timeout(DOWNLOAD_TIMEOUT)
+        .connect_timeout(CONNECT_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(err)
@@ -73,7 +76,7 @@ fn download(dir: &Path, code: &str) -> Result<PathBuf> {
     response
         .error_for_status()
         .map_err(err)?
-        .take(8 * 1024 * 1024)
+        .take(MAX_IMAGE_BYTES)
         .read_to_end(&mut data)
         .map_err(err)?;
     // The URL may be reused for a different printing between app releases.

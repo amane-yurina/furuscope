@@ -1,5 +1,11 @@
 const base='https://oetkwidflirrastvqups.supabase.co/functions/v1/replays/';
 const apikey='sb_publishable_TuICqpthWFZbt3EcPL2JXA_fVrgGaug';
+const MIN_RETRY_SECONDS=30;
+const CHALLENGE_NONCE_BYTES=32;
+const MAX_REPLAY_MIB=8;
+const MAX_GZIP_KIB=256;
+const BYTES_PER_KIB=1024;
+const MS_PER_SECOND=1000;
 const b64=(data:ArrayBuffer)=>btoa(String.fromCharCode(...new Uint8Array(data)));
 declare const SHARING_DEBUG:boolean;
 const diagnostics=typeof SHARING_DEBUG==='undefined'||SHARING_DEBUG;
@@ -46,8 +52,8 @@ export class ReplaySharing {
     const control=this.active=new AbortController();
     let stage='key';
     const backoff=(seconds:number)=>{
-      const delay=Math.max(30,seconds||0);
-      this.retry.setItem('retryAt',String(Date.now()+1000*delay));
+      const delay=Math.max(MIN_RETRY_SECONDS,seconds||0);
+      this.retry.setItem('retryAt',String(Date.now()+MS_PER_SECOND*delay));
       if(diagnostics)this.log?.('Retry in '+delay+'s');
     };
     const post=async(route:string,body:any,token?:string)=>{
@@ -67,7 +73,7 @@ export class ReplaySharing {
       const spki=b64(await crypto.subtle.exportKey('spki',pub));
       const {id,message}=await (await post('auth/challenge',{spki})).json();
       const msg=atob(message),prefix='furuyoni-replays-v1\n'+id+'\n';
-      if(!msg.startsWith(prefix)||msg.length!==prefix.length+32)throw Error('Invalid challenge');
+      if(!msg.startsWith(prefix)||msg.length!==prefix.length+CHALLENGE_NONCE_BYTES)throw Error('Invalid challenge');
       const signature=b64(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},privateKey,Uint8Array.from(msg,c=>c.charCodeAt(0))));
       const auth=await (await post('auth/verify',{id,signature})).json();
       const {token}=auth;
@@ -78,14 +84,14 @@ export class ReplaySharing {
       for(const [index,[sha256,path]] of pending.entries()){
         if(diagnostics){stage='read/compress';this.log?.('Replay: '+sha256);}
         const bytes=await read(path);
-        if(bytes.byteLength>8*1024*1024){if(diagnostics)this.log?.('Skipped: over 8 MiB');this.done.add(sha256);continue;}
+        if(bytes.byteLength>MAX_REPLAY_MIB*BYTES_PER_KIB**2){if(diagnostics)this.log?.(`Skipped: over ${MAX_REPLAY_MIB} MiB`);this.done.add(sha256);continue;}
         const digest=await crypto.subtle.digest('SHA-256',bytes);
         if(Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('').toUpperCase()!==sha256){
           if(diagnostics)this.log?.('Skipped: hash mismatch');
           continue;
         }
         const gzip=await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
-        if(gzip.byteLength>256*1024){if(diagnostics)this.log?.('Skipped: compressed over 256 KiB');this.done.add(sha256);continue;}
+        if(gzip.byteLength>MAX_GZIP_KIB*BYTES_PER_KIB){if(diagnostics)this.log?.(`Skipped: compressed over ${MAX_GZIP_KIB} KiB`);this.done.add(sha256);continue;}
         const prep=await (await post('uploads/prepare',{files:[{sha256,originalSize:bytes.byteLength,gzipSize:gzip.byteLength}]},token)).json();
         if(prep.retrySeconds){backoff(prep.retrySeconds);break;}
         if(prep.duplicateHash?.toUpperCase()===sha256){
@@ -107,7 +113,7 @@ export class ReplaySharing {
           error instanceof Error&&['Invalid challenge','Unexpected ticket'].includes(error.message)?error.message:'failed';
         this.log?.(control.signal.aborted?'Sync cancelled':stage+': '+reason);
       }
-      if(!control.signal.aborted && Number(this.retry.getItem('retryAt'))<=Date.now())backoff(30);
+      if(!control.signal.aborted && Number(this.retry.getItem('retryAt'))<=Date.now())backoff(MIN_RETRY_SECONDS);
     }finally{
       this.active=undefined;
       if(diagnostics)this.log?.('Sync finished');

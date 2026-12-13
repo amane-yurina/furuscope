@@ -1,4 +1,5 @@
 import React,{useState} from 'react';
+import {SELECTED_GODDESS_COUNT} from '../core/game-rules.ts';
 import type {Game} from '../core/decode.ts';
 import {barSeries,groupedBars,filterGroups,parentMetric,type Metric,type Tab,type BarGroup} from './metrics.ts';
 
@@ -19,7 +20,7 @@ export function StatisticsGraph({game,tab,enabled,t,face,name,cardLabel}:Display
     if(row.card!==undefined)return cardLabel(game,row.card);
     const ids=row.goddess!==undefined?[row.goddess]:pair;
     const title=ids.map(name).join(' / ');
-    return <span className={ids.length===2?'pair-face':''} role="img" title={title} aria-label={title}>
+    return <span className={ids.length===SELECTED_GODDESS_COUNT?'pair-face':''} role="img" title={title} aria-label={title}>
       {ids.map(id=><React.Fragment key={id}>{face(id)}</React.Fragment>)}
     </span>;
   }

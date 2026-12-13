@@ -1,9 +1,13 @@
 import type {Game} from '../core/decode.ts';
 
+import {baseGoddessId} from '../core/game-rules.ts';
+
+const INITIAL_SCAN_BATCH_SIZE=5;
+
 export type ReplayInventory=Record<string,{stamp:string,modified:number|null}>;
 
 export function matchesFilters(game:Game,filters:number[]){
-  return filters.every(f=>game.MyCandidates.split(',').some(x=>+x%100===f));
+  return filters.every(f=>game.MyCandidates.split(',').some(x=>baseGoddessId(+x)===f));
 }
 
 export class ReplayLibrary {
@@ -34,7 +38,7 @@ export class ReplayLibrary {
       sources.set(game.Hash,path);
       matches.set(game.Hash,game);
       pending.push(game);
-      if(publish&&pending.length===(sorted.length?5:1))flush();
+      if(publish&&pending.length===(sorted.length?INITIAL_SCAN_BATCH_SIZE:1))flush();
     }
     flush();
     for(const path of cache.keys())if(!(path in files))cache.delete(path);

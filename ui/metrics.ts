@@ -1,6 +1,8 @@
 import type {Game} from '../core/decode.ts';
 import type {BasicCounts,CardTotal} from '../core/statistics.ts';
 
+import {baseGoddessId,goddessId,SIDES,type Side} from '../core/game-rules.ts';
+
 const damage=['damageStat','lifeStat','auraStat'] as const;
 const actions=['actionsStat','advance','retreat','recover','focus'] as const;
 const cards=['usesStat','coversStat'] as const;
@@ -38,7 +40,7 @@ export function barSeries(row:BarGroup,enabled:Metric[]){
 
 export function groupedBars(game:Game,tab:Tab,enabled:Metric[]){
   let max=1;
-  const sides=[0,1].map(side=>{
+  const sides=SIDES.map(side=>{
     const groups=new Map<string|number|undefined,BarGroup>();
     for(const metric of enabled){
       for(const {card,goddess,value} of bars(game,side,tab,metric)){
@@ -64,7 +66,7 @@ export function groupedBars(game:Game,tab:Tab,enabled:Metric[]){
 
 export function cardGoddess(key:string){
   const [,base,,form]=key.split('_');
-  return Number(base)+100*(Number(form?.match(/^a(\d+)/)?.[1])||0);
+  return goddessId(Number(base),Number(form?.match(/^a(\d+)/)?.[1])||0);
 }
 
 function cardValue([,,aura,life,uses,covers]:CardTotal,metric:Metric){
@@ -78,7 +80,7 @@ function cardValue([,,aura,life,uses,covers]:CardTotal,metric:Metric){
   }
 }
 
-export function bars(game:Game,side:number,tab:Tab,metric:Metric):Bar[]{
+export function bars(game:Game,side:Side,tab:Tab,metric:Metric):Bar[]{
   if(metric==='rebuildsStat')return [{value:game.Rebuilds[side]}];
   const counts=game.BasicActions[side];
   if(metric==='actionsStat')return [{value:Object.values(counts).reduce((sum,n)=>sum+n,0)}];
@@ -95,7 +97,7 @@ export function bars(game:Game,side:number,tab:Tab,metric:Metric):Bar[]{
   for(const goddess of pair)result.push({goddess,value:0});
   for(const {card,value} of rows){
     const id=cardGoddess(card);
-    const index=pair.includes(id)?pair.indexOf(id):pair.findIndex(n=>n%100===id%100);
+    const index=pair.includes(id)?pair.indexOf(id):pair.findIndex(n=>baseGoddessId(n)===baseGoddessId(id));
     if(index>=0)result[index+1].value+=value;
   }
   return result;

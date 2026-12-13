@@ -1,5 +1,7 @@
 import {koreanCodes,koreanPriority} from './art-index.ts';
 
+const MAX_CONCURRENT_DOWNLOADS=2;
+
 // One queue per app session. Language and selection changes only affect pending work.
 export class KoreanArt {
   readonly files=new Map<string,string>();
@@ -44,7 +46,7 @@ export class KoreanArt {
 
   private ready=false;
   private pump(){
-    while(this.ready&&this.enabled&&!this.stopped&&this.active<2&&this.waiting.size){
+    while(this.ready&&this.enabled&&!this.stopped&&this.active<MAX_CONCURRENT_DOWNLOADS&&this.waiting.size){
       const key=this.waiting.values().next().value!;
       this.waiting.delete(key);
       this.active++;
