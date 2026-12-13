@@ -5,9 +5,18 @@ type DeckCard = {
   visibility:'hidden'|'revealed'|'unknown';
 };
 
+export type ZonePossibilities = {
+  size:number;
+  guaranteed:string[];
+  possible:string[];
+  unknownMin:number;
+  unknownMax:number;
+};
+
 export type OverlayCards = {
   keys:string[];
-  hand:{size:number,guaranteed:string[],possible:string[]}|null;
+  hand:ZonePossibilities|null;
+  deck:ZonePossibilities|null;
   initialDeck:{
     normal:(DeckCard & {
       zone:'hand'|'deck'|'discard'|'covered'|'special'|'enhancement'|'playing'|'outside'|'unknown';

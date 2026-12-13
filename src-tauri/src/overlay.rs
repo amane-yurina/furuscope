@@ -29,16 +29,30 @@ struct Bounds {
     client: RECT,
 }
 
-fn over_hand(client: RECT, cursor: PhysicalPosition<f64>, count: u64) -> bool {
+fn hovered_zone(
+    client: RECT,
+    cursor: PhysicalPosition<f64>,
+    hand: u64,
+    deck: u64,
+) -> Option<&'static str> {
     // Reference client in image.png is 1280 x 720, with two backs around x=680.
     let w = (client.right - client.left) as f64;
     let h = (client.bottom - client.top) as f64;
-    if count == 0 || w <= 0. || h <= 0. {
-        return false;
+    if w <= 0. || h <= 0. {
+        return None;
     }
     let x = (cursor.x - client.left as f64) * 1280. / w;
     let y = (cursor.y - client.top as f64) * 720. / h;
-    (0. ..=84.).contains(&y) && (x - 680.).abs() <= 47. + 37. * (count - 1) as f64
+    if deck > 0 && (0. ..=96.).contains(&x) && (199. ..=266.).contains(&y) {
+        Some("deck")
+    } else if hand > 0
+        && (0. ..=84.).contains(&y)
+        && (x - 680.).abs() <= 47. + 37. * (hand - 1) as f64
+    {
+        Some("hand")
+    } else {
+        None
+    }
 }
 
 fn anchor(pid: u32) -> Option<Bounds> {
@@ -85,6 +99,7 @@ struct Panel {
     hand: WebviewWindow,
     deck_pos: Option<PhysicalPosition<i32>>,
     hand_pos: Option<PhysicalPosition<i32>>,
+    popup_zone: Option<&'static str>,
     limit: i32,
     window: WebviewWindow,
     preview: WebviewWindow,
@@ -143,6 +158,7 @@ impl Panel {
             hand,
             deck_pos: None,
             hand_pos: None,
+            popup_zone: None,
             limit: 0,
             window,
             preview,
@@ -240,6 +256,7 @@ impl Panel {
             self.sent = data.clone();
         }
         let mut popup = None;
+        let mut zone = None;
         let mut bottom = None;
         let mut top = None;
         if let Some(Bounds { frame, client }) = bounds {
@@ -255,11 +272,13 @@ impl Panel {
                 frame.right,
                 frame.bottom - self.deck.outer_size()?.height as i32,
             ));
-            let count = data["hand"]["size"].as_u64().unwrap_or_default();
-            if count > 0 {
+            let hand = data["hand"]["size"].as_u64().unwrap_or_default();
+            let deck = data["deck"]["size"].as_u64().unwrap_or_default();
+            if hand > 0 || deck > 0 {
                 let app = self.window.app_handle();
                 let cursor = app.cursor_position()?;
-                if over_hand(client, cursor, count) {
+                zone = hovered_zone(client, cursor, hand, deck);
+                if zone.is_some() {
                     if let Some(m) = app.monitor_from_point(cursor.x, cursor.y)? {
                         let area = m.work_area();
                         let gap = (12. * m.scale_factor()).round() as i32;
@@ -283,6 +302,10 @@ impl Panel {
                     }
                 }
             }
+        }
+        if self.popup_zone != zone {
+            self.hand.emit_to("overlay-hand", "overlay-zone", zone)?;
+            self.popup_zone = zone;
         }
         Self::place(&self.window, &mut self.position, top)?;
         Self::place(&self.deck, &mut self.deck_pos, bottom)?;
@@ -368,13 +391,14 @@ pub fn start(app: AppHandle) {
                     data = match game.cards() {
                         Ok(Some(snapshot)) => {
                             let hand = snapshot.opponent.hand_possibilities().map(hand_payload);
+                            let deck = snapshot.opponent.deck_possibilities().map(deck_payload);
                             let keys: Vec<_> = snapshot
                                 .opponent
                                 .revealed
                                 .into_iter()
                                 .map(|c| c.card.key)
                                 .collect();
-                            json!({ "keys": keys, "initialDeck": snapshot.me.initial_deck, "hand":hand })
+                            json!({ "keys": keys, "initialDeck": snapshot.me.initial_deck, "hand":hand, "deck":deck })
                         }
                         Ok(None) => Value::Null,
                         Err(e) => {
@@ -428,14 +452,39 @@ pub fn start(app: AppHandle) {
 }
 
 fn hand_payload(hand: &furu_insight::HandPossibilities) -> Value {
-    let guaranteed: Vec<_> = hand.guaranteed.iter().map(|c| &c.key).collect();
-    let possible: Vec<_> = hand
-        .possible
+    zone_payload(
+        hand.hand_size,
+        &hand.guaranteed,
+        &hand.possible,
+        hand.unknown_min,
+        hand.unknown_max,
+    )
+}
+
+fn deck_payload(deck: &furu_insight::DeckPossibilities) -> Value {
+    zone_payload(
+        deck.deck_size,
+        &deck.guaranteed,
+        &deck.possible,
+        deck.unknown_min,
+        deck.unknown_max,
+    )
+}
+
+fn zone_payload(
+    size: usize,
+    guaranteed: &[furu_insight::Card],
+    possible: &[furu_insight::Card],
+    min: usize,
+    max: usize,
+) -> Value {
+    let guaranteed: Vec<_> = guaranteed.iter().map(|c| &c.key).collect();
+    let possible: Vec<_> = possible
         .iter()
         .map(|c| &c.key)
         .filter(|k| !guaranteed.contains(k))
         .collect();
-    json!({"size":hand.hand_size,"guaranteed":guaranteed,"possible":possible})
+    json!({"size":size,"guaranteed":guaranteed,"possible":possible,"unknownMin":min,"unknownMax":max})
 }
 
 #[test]
@@ -447,10 +496,32 @@ fn hand_region_scales_with_client_and_count() {
         bottom: 1500,
     };
     let point = PhysicalPosition::new(-2560. + 740. * 2., 180.);
-    assert!(over_hand(rect, point, 2));
-    assert!(!over_hand(rect, point, 1));
-    assert!(!over_hand(rect, point, 0));
-    assert!(!over_hand(rect, PhysicalPosition::new(point.x, 240.), 2));
+    assert_eq!(hovered_zone(rect, point, 2, 3), Some("hand"));
+    assert_eq!(hovered_zone(rect, point, 1, 3), None);
+    assert_eq!(hovered_zone(rect, point, 0, 3), None);
+    assert_eq!(
+        hovered_zone(rect, PhysicalPosition::new(point.x, 240.), 2, 3),
+        None
+    );
+}
+
+#[test]
+fn opponent_deck_hover_is_independent_of_hand_and_excludes_adjacent_zones() {
+    let rect = RECT {
+        left: -1920,
+        top: 30,
+        right: 0,
+        bottom: 1110,
+    };
+    let at = |x: f64, y: f64| PhysicalPosition::new(-1920. + x * 1.5, 30. + y * 1.5);
+    for point in [at(0., 199.), at(48., 230.), at(96., 266.)] {
+        assert_eq!(hovered_zone(rect, point, 0, 1), Some("deck"));
+        assert_eq!(hovered_zone(rect, point, 2, 0), None);
+    }
+    for point in [at(-1., 230.), at(97., 230.), at(48., 198.), at(48., 267.)] {
+        assert_eq!(hovered_zone(rect, point, 2, 1), None);
+    }
+    assert_eq!(hovered_zone(RECT::default(), at(48., 230.), 2, 1), None);
 }
 
 #[test]
@@ -472,7 +543,18 @@ fn certain_cards_are_excluded_from_possible() {
     };
     assert_eq!(
         hand_payload(&hand),
-        json!({"size":2,"guaranteed":["a"],"possible":["b"]})
+        json!({"size":2,"guaranteed":["a"],"possible":["b"],"unknownMin":0,"unknownMax":1})
+    );
+    let deck = furu_insight::DeckPossibilities {
+        deck_size: 3,
+        guaranteed: hand.guaranteed,
+        possible: hand.possible,
+        unknown_min: 1,
+        unknown_max: 2,
+    };
+    assert_eq!(
+        deck_payload(&deck),
+        json!({"size":3,"guaranteed":["a"],"possible":["b"],"unknownMin":1,"unknownMax":2})
     );
 }
 

@@ -4,7 +4,8 @@ import {cardName,deckRows,overlayKeys,revealedNames,type OverlayCards} from './o
 const native=window.__TAURI__;
 const panel=document.querySelector('main')!;
 const overlay=native.window.getCurrentWindow();
-const isHand=overlay.label==='overlay-hand';
+const isZonePopup=overlay.label==='overlay-hand';
+let zone:'hand'|'deck'|null=null;
 const isDeck=overlay.label==='overlay-deck';
 let heightLimit=Infinity;
 let cards:OverlayCards|null=null;
@@ -54,7 +55,7 @@ function fit(){
   panel.style.zoom=String(zoom);
   panel.style.maxHeight=Math.floor(limit/zoom)+'px';
   const height=Math.ceil(panel.getBoundingClientRect().height);
-  const width=isHand?340:220;
+  const width=isZonePopup?340:220;
   if(innerWidth!==width||innerHeight!==height)void overlay.setSize(new native.dpi.LogicalSize(width,height));
 }
 
@@ -64,14 +65,16 @@ function render(){
   if(!cards||!lang){pointer=undefined;checkHover();return;}
   document.documentElement.lang=lang;
   const t=translations[lang];
-  if(isHand){
-    panel.className='hand';
-    line('h1',t.overlayHand);
+  if(isZonePopup){
+    const candidates=zone&&cards[zone];
+    if(!candidates?.size){panel.hidden=true;return;}
+    panel.className='zone-popup';
+    line('h1',zone==='deck'?t.overlayOpponentDeck:t.overlayHand);
     const columns=line('article','','columns');
     for(const kind of ['guaranteed','possible'] as const){
       const column=line('section','','',columns);
       line('h2',t[kind],kind,column);
-      const names=new Set(cards.hand?.[kind].map(key=>cardName(key,lang!)));
+      const names=new Set(candidates[kind].map(key=>cardName(key,lang!)));
       if(!names.size)line('div','—','',column);
       for(const name of names)line('div',name,'',column);
     }
@@ -119,6 +122,10 @@ async function startList(){
   panel.addEventListener('mouseleave',()=>{pointer=undefined;checkHover();});
   panel.addEventListener('scroll',checkHover);
   window.addEventListener('resize',fit);
+  if(isZonePopup)await native.event.listen('overlay-zone',({payload})=>{
+    zone=payload;
+    render();
+  });
   await native.event.listen('overlay-limit',({payload})=>{heightLimit=payload;fit();});
   await native.event.listen('overlay-art',({payload})=>{
     if(lang!==payload.lang){
