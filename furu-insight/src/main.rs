@@ -73,22 +73,28 @@ fn display_cards(cards: &CardSnapshot) {
     }
     let slots = cards.opponent.slots();
     if let Some(hand) = cards.opponent.hand_possibilities() {
-        let optional: Vec<_> = hand
-            .possible
-            .iter()
-            .filter(|c| !hand.guaranteed.contains(c))
-            .cloned()
-            .collect();
-        println!("[상대 손패 추론] {}장", hand.hand_size);
-        println!(
-            "확정 {} | 가능 {} | 미공개 {}~{}장",
-            names(&hand.guaranteed),
-            names(&optional),
+        display_candidates(
+            "손패",
+            hand.hand_size,
+            &hand.possible,
+            &hand.guaranteed,
             hand.unknown_min,
-            hand.unknown_max
+            hand.unknown_max,
         );
     } else {
         println!("[상대 손패 추론] 장수 미확인");
+    }
+    if let Some(deck) = cards.opponent.deck_possibilities() {
+        display_candidates(
+            "패산",
+            deck.deck_size,
+            &deck.possible,
+            &deck.guaranteed,
+            deck.unknown_min,
+            deck.unknown_max,
+        );
+    } else {
+        println!("[상대 패산 추론] 장수 미확인");
     }
     display_slots("상대 통상패", &slots.normal);
     display_slots("상대 비장패", &slots.special);
@@ -98,6 +104,27 @@ fn display_cards(cards: &CardSnapshot) {
             display_known(known);
         }
     }
+}
+
+fn display_candidates(
+    zone: &str,
+    size: usize,
+    possible: &[Card],
+    guaranteed: &[Card],
+    min: usize,
+    max: usize,
+) {
+    let optional: Vec<_> = possible
+        .iter()
+        .filter(|card| !guaranteed.contains(card))
+        .cloned()
+        .collect();
+    println!("[상대 {zone} 추론] {size}장");
+    println!(
+        "확정 {} | 가능 {} | 미공개 {min}~{max}장",
+        names(guaranteed),
+        names(&optional)
+    );
 }
 
 fn display_slots(title: &str, slots: &[Option<&KnownCard>]) {

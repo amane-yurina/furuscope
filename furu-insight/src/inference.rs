@@ -2,6 +2,69 @@
 //! slot, never a game ID for an unrevealed card.
 use crate::{Card, CardZone, KnownCard};
 use std::collections::HashSet;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeckPossibilities {
+    pub deck_size: usize,
+    /// Union of named cards across compatible draw piles, including guaranteed.
+    pub possible: Vec<Card>,
+    /// Intersection across all compatible draw piles.
+    pub guaranteed: Vec<Card>,
+    pub unknown_min: usize,
+    pub unknown_max: usize,
+}
+
+#[derive(Default)]
+struct Summary {
+    possible: Vec<Card>,
+    guaranteed: Vec<Card>,
+    unknown_min: usize,
+    unknown_max: usize,
+}
+
+fn results(counts: Counts, hand: Summary, deck: Summary) -> (HandPossibilities, DeckPossibilities) {
+    (
+        HandPossibilities {
+            hand_size: counts.hand,
+            possible: hand.possible,
+            guaranteed: hand.guaranteed,
+            unknown_min: hand.unknown_min,
+            unknown_max: hand.unknown_max,
+        },
+        DeckPossibilities {
+            deck_size: counts.deck,
+            possible: deck.possible,
+            guaranteed: deck.guaranteed,
+            unknown_min: deck.unknown_min,
+            unknown_max: deck.unknown_max,
+        },
+    )
+}
+
+fn fallback(seen: &[(i32, KnownCard)], zone: CardZone, size: usize) -> Summary {
+    let mut summary = Summary {
+        unknown_max: size,
+        ..Default::default()
+    };
+    if size == 0 {
+        return summary;
+    }
+    let mut eligible = 0;
+    for (_, known) in seen {
+        let key = &known.card.key;
+        if key.contains("_s_") && !key.contains("_n_") {
+            continue;
+        }
+        if known.zone == CardZone::Unknown || known.zone == zone {
+            eligible += 1;
+            if !summary.possible.contains(&known.card) {
+                summary.possible.push(known.card.clone());
+            }
+        }
+    }
+    summary.unknown_min = size.saturating_sub(eligible);
+    summary
+}
 #[cfg(test)]
 mod tests;
 
@@ -123,7 +186,7 @@ impl Inference {
         seen: &[(i32, KnownCard)],
         counts: Counts,
         events: &[Movement],
-    ) -> HandPossibilities {
+    ) -> (HandPossibilities, DeckPossibilities) {
         let mut named = vec![];
         let mut ids = vec![];
         let mut excluded = 0u8;
@@ -148,27 +211,16 @@ impl Inference {
         }
         let size = counts.hand;
         let total = size + counts.deck + counts.covered + excluded.count_ones() as usize;
+        let fallback_results = || {
+            results(
+                counts,
+                fallback(seen, CardZone::Hand, counts.hand),
+                fallback(seen, CardZone::Deck, counts.deck),
+            )
+        };
         if extra || total != 7 || ids.len() > 7 {
             self.worlds.clear();
-            let mut possible = vec![];
-            if size > 0 {
-                for (_, known) in seen {
-                    if matches!(known.zone, CardZone::Unknown | CardZone::Hand)
-                        && (!known.card.key.contains("_s_") || known.card.key.contains("_n_"))
-                        && !possible.contains(&known.card)
-                    {
-                        possible.push(known.card.clone());
-                    }
-                }
-            }
-            return HandPossibilities {
-                hand_size: size,
-                possible,
-                guaranteed: vec![],
-                unknown_min: size
-                    .saturating_sub(named.len().saturating_sub(excluded.count_ones() as usize)),
-                unknown_max: size,
-            };
+            return fallback_results();
         }
         // Anonymous slots are interchangeable. On first reveal all possible
         // assignments of that identity to an anonymous bit are represented.
@@ -179,31 +231,6 @@ impl Inference {
         let available = 0x7f ^ excluded;
         for &event in events {
             self.advance(event, available)
-        }
-        self.worlds
-            .retain(|w| w.matches(counts) && (w.hand | w.deck | w.covered) == available);
-        if self.worlds.is_empty() {
-            // Mid-game attach or a missed transition: rebuild from counts.
-            for hand in 0u8..128 {
-                if hand & excluded != 0 || hand.count_ones() as usize != size {
-                    continue;
-                }
-                let rest = available ^ hand;
-                let mut deck = rest;
-                loop {
-                    if deck.count_ones() as usize == counts.deck {
-                        self.worlds.insert(World {
-                            hand,
-                            deck,
-                            covered: rest ^ deck,
-                        });
-                    }
-                    if deck == 0 {
-                        break;
-                    }
-                    deck = (deck - 1) & rest;
-                }
-            }
         }
         let consistent = |w: &World| {
             seen.iter().all(|(id, known)| {
@@ -218,23 +245,57 @@ impl Inference {
                 }
             })
         };
-        if self.worlds.iter().any(consistent) {
-            self.worlds.retain(consistent);
+        self.worlds.retain(|w| {
+            w.matches(counts) && (w.hand | w.deck | w.covered) == available && consistent(w)
+        });
+        if self.worlds.is_empty() {
+            // Mid-game attach or a missed transition: rebuild from counts.
+            for hand in 0u8..128 {
+                if hand & excluded != 0 || hand.count_ones() as usize != size {
+                    continue;
+                }
+                let rest = available ^ hand;
+                let mut deck = rest;
+                loop {
+                    if deck.count_ones() as usize == counts.deck {
+                        let world = World {
+                            hand,
+                            deck,
+                            covered: rest ^ deck,
+                        };
+                        if consistent(&world) {
+                            self.worlds.insert(world);
+                        }
+                    }
+                    if deck == 0 {
+                        break;
+                    }
+                    deck = (deck - 1) & rest;
+                }
+            }
         }
-        let mut result = HandPossibilities {
-            hand_size: size,
-            possible: vec![],
-            guaranteed: vec![],
+        if self.worlds.is_empty() {
+            return fallback_results();
+        }
+        results(
+            counts,
+            self.summarize(&named, counts.hand, |w| w.hand),
+            self.summarize(&named, counts.deck, |w| w.deck),
+        )
+    }
+
+    fn summarize(&self, named: &[&Card], size: usize, mask_for: fn(&World) -> u8) -> Summary {
+        let mut result = Summary {
             unknown_min: size,
-            unknown_max: 0,
+            ..Default::default()
         };
         let anonymous = 0x7f << named.len();
         for w in &self.worlds {
-            let n = (w.hand & anonymous).count_ones() as usize;
+            let n = (mask_for(w) & anonymous).count_ones() as usize;
             result.unknown_min = result.unknown_min.min(n);
             result.unknown_max = result.unknown_max.max(n);
         }
-        for &card in &named {
+        for &card in named {
             if result.possible.contains(card) {
                 continue;
             }
@@ -244,10 +305,10 @@ impl Inference {
                     mask |= 1 << i;
                 }
             }
-            if self.worlds.iter().any(|w| w.hand & mask != 0) {
+            if self.worlds.iter().any(|w| mask_for(w) & mask != 0) {
                 result.possible.push(card.clone())
             }
-            if self.worlds.iter().all(|w| w.hand & mask != 0) {
+            if self.worlds.iter().all(|w| mask_for(w) & mask != 0) {
                 result.guaranteed.push(card.clone())
             }
         }

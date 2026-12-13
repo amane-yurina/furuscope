@@ -87,6 +87,10 @@ pub(crate) struct DeckHistory {
 }
 
 impl DeckHistory {
+    pub fn has_specials(&self) -> bool {
+        !self.special.is_empty()
+    }
+
     fn visibility(&self, id: i32) -> CardVisibility {
         if self.public.contains(&id) {
             CardVisibility::Revealed

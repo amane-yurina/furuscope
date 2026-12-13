@@ -6,7 +6,7 @@ mod cards;
 mod deck;
 pub use deck::{CardVisibility, DeckStatus, InitialDeck, NormalCard, SpecialCard, SpecialStatus};
 mod inference;
-pub use inference::HandPossibilities;
+pub use inference::{DeckPossibilities, HandPossibilities};
 mod process;
 pub use cards::{Card, CardSnapshot, CardZone, KnownCard, MyCards, OpponentCards, OpponentSlots};
 

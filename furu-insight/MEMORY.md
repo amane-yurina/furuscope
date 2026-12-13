@@ -21,11 +21,11 @@ Windows x64 · Unity 2022.3.62f2 · IL2CPP 메타데이터 v31
 | CardStateMessage | 소유자 +20, 영역 ID +24, 카드 데이터 ID +28, 상태 +44 |
 | UICardData | ID +16, 카드 코드 +24 |
 | UsingCardView | 사용 카드 목록 +72 |
-| UsingCardItem | CardBase +64, 인스턴스 ID +168, 효과 여부 +176, 내 사용 여부 +177, 선언 +192 |
+| UsingCardItem | CardBase +64, 인스턴스 ID +168, 효과 여부 +176, 소유자 +180, 선언 +192 |
 | CardBase | 카드 데이터 ID +64, 앞면 여부 +68 |
 | 공개 로그 | UIManager 패널 +16 → UIBattleLogPanel 목록 +112 → ReplayRecord 액션 +32 |
 | ActionMessage | 종류 +20, 비공개 대상 +36, 페이로드 +40 |
-| CardMovePayload | 출발 영역 +16, 도착 영역 +20, 이동 목록 +24, 이동 전 앞면 여부 +32 |
+| CardMovePayload | 출발 영역 +16, 도착 영역 +20, 이동 목록 +24, 이동 전 앞면 여부 +32, 소유권 변경 +33 |
 | CardPayload | 카드 ID +16, 대리 카드 ID +20, 카드 데이터 ID +24, 사용자 +64 |
 | Dictionary | 배열 +24, 개수 +32, 엔트리 24바이트 (키 +8, 값 +16) |
 | List / 배열 / 문자열 | List 배열 +16·개수 +24, 배열 길이 +24·시작 +32, 문자열 길이 +16·시작 +20 |
