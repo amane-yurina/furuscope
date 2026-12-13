@@ -4,7 +4,7 @@ Convert replays to statistics.
 
 Furuscope analyzes Furuyoni Digital replays on Windows and macOS. Review your record with each goddess trio, compare both players’ decks, and see which cards dealt the most damage. The app includes matches where each player brought three candidate goddesses and fielded two. [furuscope.com](https://furuscope.com)
 
-<img width="1350" height="805" alt="Furuscope showing match history, card statistics, and decks" src="https://github.com/user-attachments/assets/034a77eb-1f39-4aa0-beb4-c1f2b90cbf9c" />
+<img width="1690" height="1009" alt="image" src="https://github.com/user-attachments/assets/4fdf9516-3ac5-4cfe-b15d-43a48e41a5b3" />
 
 ## Getting started
 
