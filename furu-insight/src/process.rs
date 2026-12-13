@@ -54,6 +54,7 @@ fn game_pid() -> io::Result<u32> {
 
 pub struct Process {
     handle: Handle,
+    pub pid: u32,
     pub base: usize,
     pub path: PathBuf,
 }
@@ -75,6 +76,7 @@ impl Process {
             if name(&entry.szModule).eq_ignore_ascii_case("GameAssembly.dll") {
                 return Ok(Self {
                     handle,
+                    pid,
                     base: entry.modBaseAddr as usize,
                     path: name(&entry.szExePath).into(),
                 });

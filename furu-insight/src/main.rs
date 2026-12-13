@@ -1,4 +1,4 @@
-use furu_insight::{Card, CardSnapshot, CardZone, GameReader, Snapshot};
+use furu_insight::{Card, CardSnapshot, CardZone, GameReader, KnownCard, Snapshot};
 use std::io::{self, ErrorKind};
 use std::process::ExitCode;
 use std::thread;
@@ -47,21 +47,59 @@ fn display_cards(cards: &CardSnapshot) {
         };
         println!("비장패 {} ({status})", sp.card.korean_name());
     }
-    println!("[상대 공개 카드] {}장", cards.opponent.revealed.len());
-    for known in &cards.opponent.revealed {
-        let label = match known.zone {
-            CardZone::Discard => "버림패",
-            CardZone::Enhancement => "부여패",
-            CardZone::Playing => "사용 중",
-            CardZone::Deck => "덱",
-            CardZone::Hand => "손패",
-            CardZone::Covered => "덮음패",
-            CardZone::Special => "비장패",
-            CardZone::Outside => "게임 밖",
-            CardZone::Unknown => "위치 미확인",
-        };
-        println!("  {} ({label})", known.card.korean_name());
+    let slots = cards.opponent.slots();
+    if let Some(hand) = cards.opponent.hand_possibilities() {
+        let optional: Vec<_> = hand
+            .possible
+            .iter()
+            .filter(|c| !hand.guaranteed.contains(c))
+            .cloned()
+            .collect();
+        println!("[상대 손패 추론] {}장", hand.hand_size);
+        println!(
+            "확정 {} | 가능 {} | 미공개 {}~{}장",
+            names(&hand.guaranteed),
+            names(&optional),
+            hand.unknown_min,
+            hand.unknown_max
+        );
+    } else {
+        println!("[상대 손패 추론] 장수 미확인");
     }
+    display_slots("상대 통상패", &slots.normal);
+    display_slots("상대 비장패", &slots.special);
+    if !slots.other.is_empty() {
+        println!("[기타 공개 카드]");
+        for known in slots.other {
+            display_known(known);
+        }
+    }
+}
+
+fn display_slots(title: &str, slots: &[Option<&KnownCard>]) {
+    let count = slots.iter().flatten().count();
+    println!("[{title}] {count}/{} 공개", slots.len());
+    for slot in slots {
+        match slot {
+            Some(known) => display_known(known),
+            None => println!("  미공개"),
+        }
+    }
+}
+
+fn display_known(known: &KnownCard) {
+    let label = match known.zone {
+        CardZone::Discard => "버림패",
+        CardZone::Enhancement => "부여패",
+        CardZone::Playing => "사용 중",
+        CardZone::Deck => "덱",
+        CardZone::Hand => "손패",
+        CardZone::Covered => "덮음패",
+        CardZone::Special => "비장패",
+        CardZone::Outside => "게임 밖",
+        CardZone::Unknown => "위치 미확인",
+    };
+    println!("  {} ({label})", known.card.korean_name());
 }
 
 fn run() -> io::Result<()> {

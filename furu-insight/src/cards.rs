@@ -1,3 +1,4 @@
+use crate::inference::{Counts, HandPossibilities, Inference, Movement};
 use crate::{process::Process, GameReader, OPPONENT};
 use std::{
     collections::HashMap,
@@ -64,6 +65,48 @@ pub struct MyCards {
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct OpponentCards {
     pub revealed: Vec<KnownCard>,
+    pub hand: Option<HandPossibilities>,
+}
+
+/// Each None is a display placeholder, with no card identity or location.
+/// Some with CardZone::Unknown means the name is public but its location is not.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct OpponentSlots<'a> {
+    pub normal: [Option<&'a KnownCard>; 7],
+    pub special: [Option<&'a KnownCard>; 3],
+    pub other: Vec<&'a KnownCard>,
+}
+
+impl OpponentCards {
+    /// None when the public hand count is unavailable.
+    pub fn hand_possibilities(&self) -> Option<&HandPossibilities> {
+        self.hand.as_ref()
+    }
+
+    /// Group by first observation. Array indices never represent draw order.
+    pub fn slots(&self) -> OpponentSlots<'_> {
+        let mut slots = OpponentSlots::default();
+        let mut normal = slots.normal.iter_mut();
+        let mut special = slots.special.iter_mut();
+        for known in &self.revealed {
+            let key = &known.card.key;
+            let slot = if key.contains("_ex") {
+                None
+            } else if key.contains("_n_") {
+                normal.next()
+            } else if key.contains("_s_") {
+                special.next()
+            } else {
+                None
+            };
+            if let Some(slot) = slot {
+                *slot = Some(known);
+            } else {
+                slots.other.push(known);
+            }
+        }
+        slots
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +117,7 @@ pub struct CardSnapshot {
 
 #[derive(Default)]
 pub(crate) struct History {
+    inference: Inference,
     game: usize,
     seen: Vec<(i32, KnownCard)>,
     log: usize,
@@ -83,6 +127,7 @@ impl History {
     fn update(&mut self, game: usize, visible: Vec<(i32, KnownCard)>) -> OpponentCards {
         if self.game != game {
             self.seen.clear();
+            self.inference = Inference::default();
             self.game = game;
         }
         for (_, known) in &mut self.seen {
@@ -98,6 +143,7 @@ impl History {
         }
         OpponentCards {
             revealed: self.seen.iter().map(|(_, card)| card.clone()).collect(),
+            hand: None,
         }
     }
 }
@@ -218,7 +264,111 @@ struct Board<'a> {
     states: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PublicZones {
+    counts: Counts,
+    hand: i32,
+    deck: i32,
+    covered: i32,
+    discard: i32,
+    enhancement: i32,
+}
+
+impl PublicZones {
+    fn destination(&self, id: i32) -> Option<CardZone> {
+        if id == self.hand {
+            Some(CardZone::Hand)
+        } else if id == self.deck {
+            Some(CardZone::Deck)
+        } else if id == self.covered {
+            Some(CardZone::Covered)
+        } else {
+            None
+        }
+    }
+}
+
 impl Board<'_> {
+    // Expose only the UI count and zone number. Never follow the list at +48.
+    fn public_counts(&self) -> io::Result<Option<PublicZones>> {
+        let mut headers = [(0, 0); 5];
+        for (slot, kind) in headers
+            .iter_mut()
+            .zip([HAND, DECK, COVERED, DISCARD, ENHANCE])
+        {
+            let view = self.p.lookup(self.zones, OPPONENT | kind)?;
+            if view == 0
+                || self.p.pointer(view + 16)? == 0
+                || self.p.flag(view + 32)? != 0
+                || self.p.int(view + 44)? != kind
+            {
+                return Ok(None);
+            }
+            let count = self.p.int(view + 36)?;
+            let id = self.p.int(view + 40)?;
+            if !(0..=256).contains(&count) || id <= 0 {
+                return Ok(None);
+            }
+            *slot = (id, count as usize);
+        }
+        let [(hand, h), (deck, d), (covered, c), (discard, _), (enhancement, _)] = headers;
+        Ok(Some(PublicZones {
+            counts: Counts {
+                hand: h,
+                deck: d,
+                covered: c,
+            },
+            hand,
+            deck,
+            covered,
+            discard,
+            enhancement,
+        }))
+    }
+
+    fn movement(
+        &self,
+        z: PublicZones,
+        payload: usize,
+        events: &mut Vec<Movement>,
+    ) -> io::Result<()> {
+        if !self.p.class_matches(payload, b"CardMovePayload\0")? {
+            events.push(Movement::Gap);
+            return Ok(());
+        }
+        let from = self.p.int(payload + 16)?;
+        let to = self.p.int(payload + 20)?;
+        if (from == z.deck && to == z.hand) || from == z.hand {
+            // Read only the number of moved cards, never the hidden IDs.
+            let list = self.p.pointer(payload + 24)?;
+            let count = if list == 0 { 0 } else { self.p.int(list + 24)? };
+            let movement = if from == z.deck {
+                Movement::Draw
+            } else if to == z.covered {
+                Movement::Cover
+            } else if z.destination(to).is_none() {
+                Movement::LeaveHand
+            } else {
+                Movement::Gap
+            };
+            if (1..=7).contains(&count) {
+                events.extend(std::iter::repeat_n(movement, count as usize));
+            } else {
+                events.push(Movement::Gap);
+            }
+        } else if (from == z.discard || from == z.enhancement) && self.p.flag(payload + 32)? == 1 {
+            if let Some(zone) = z.destination(to) {
+                // Only the IDs already face up at the public source can be referenced.
+                for id in self.p.ids(payload + 24)? {
+                    events.push(Movement::Return(id, zone))
+                }
+            }
+        } else if z.destination(from).is_some() || z.destination(to).is_some() {
+            events.push(Movement::Gap)
+        }
+        Ok(())
+    }
+
     // Only confirmed public plays in the battle UI log. Never resolve a
     // historical instance against its current (potentially private) state.
     fn public_plays(
@@ -226,6 +376,8 @@ impl Board<'_> {
         log: usize,
         history: &History,
         visible: &mut Vec<(i32, KnownCard)>,
+        zones: Option<PublicZones>,
+        events: &mut Vec<Movement>,
     ) -> io::Result<usize> {
         if log == 0 {
             return Ok(0);
@@ -254,10 +406,28 @@ impl Board<'_> {
         for i in start..count {
             let record = self.p.pointer(records + 32 + i * 8)?;
             if record == 0 {
+                events.push(Movement::Gap);
                 continue;
             }
             let action = self.p.pointer(record + 32)?;
-            if action == 0 || self.p.int(action + 36)? != 0 || self.p.int(action + 20)? != 206 {
+            if action == 0 || self.p.int(action + 36)? != 0 {
+                events.push(Movement::Gap);
+                continue;
+            }
+            let kind = self.p.int(action + 20)?;
+            if let Some(z) = zones.filter(|_| start > 0) {
+                if kind == 1
+                    && self
+                        .movement(z, self.p.pointer(action + 40)?, events)
+                        .is_err()
+                {
+                    events.push(Movement::Gap);
+                }
+                if kind == 3 && self.p.int(action + 16)? == opponent {
+                    events.push(Movement::Reshuffle)
+                }
+            }
+            if kind != 206 {
                 continue;
             }
             let payload = self.p.pointer(action + 40)?;
@@ -492,7 +662,10 @@ impl GameReader {
         }
         let log = self.process.public_log(self.game_fields()?)?;
         let mut revealed = Vec::new();
-        let processed = board.public_plays(log, &self.history, &mut revealed)?;
+        let counts = board.public_counts().ok().flatten();
+        let mut events = Vec::new();
+        let processed =
+            board.public_plays(log, &self.history, &mut revealed, counts, &mut events)?;
         let result = board.read();
         if game != self.game_zone()?
             || zones != self.process.pointer(game + 40)?
@@ -502,12 +675,22 @@ impl GameReader {
         }
         let (me, visible) = result?;
         revealed.extend(visible);
+        if log == 0 || log != self.history.log || processed < self.history.processed {
+            events.push(Movement::Gap);
+        }
         self.history.log = log;
         self.history.processed = processed;
-        Ok(Some(CardSnapshot {
-            me,
-            opponent: self.history.update(game, revealed),
-        }))
+        let mut opponent = self.history.update(game, revealed);
+        if let Some(z) = counts.filter(|_| board.public_counts().ok().flatten() == counts) {
+            opponent.hand = Some(self.history.inference.observe(
+                &self.history.seen,
+                z.counts,
+                &events,
+            ));
+        } else {
+            self.history.inference = Inference::default();
+        }
+        Ok(Some(CardSnapshot { me, opponent }))
     }
 }
 
@@ -541,5 +724,50 @@ mod tests {
         assert_eq!(h.update(1, vec![]).revealed[0].zone, CardZone::Unknown);
         assert_eq!(h.update(1, vec![(6, card)]).revealed.len(), 2);
         assert!(h.update(2, vec![]).revealed.is_empty());
+    }
+
+    #[test]
+    fn hidden_slots_are_distinct_from_public_cards_with_unknown_location() {
+        let mut history = History::default();
+        let empty = history.update(1, vec![]);
+        assert_eq!(empty.slots().normal, [None; 7]);
+        assert_eq!(empty.slots().special, [None; 3]);
+        let known = |id| KnownCard {
+            card: Card::new(id),
+            zone: CardZone::Playing,
+            used: None,
+        };
+        history.update(1, vec![(1, known(47)), (2, known(70))]);
+        let next = history.update(1, vec![(3, known(70))]);
+        let slots = next.slots();
+        assert_eq!(slots.special[0].unwrap().card.id, 47);
+        assert_eq!(slots.normal[0].unwrap().zone, CardZone::Unknown);
+        assert_eq!(slots.normal[1].unwrap().zone, CardZone::Playing);
+        assert!(slots.normal[2].is_none());
+        assert_eq!(history.update(2, vec![]).slots(), OpponentSlots::default());
+    }
+
+    #[test]
+    fn extras_and_overflow_do_not_replace_deck_slots() {
+        let mut extra = KnownCard {
+            card: Card::new(47),
+            zone: CardZone::Unknown,
+            used: None,
+        };
+        extra.card.key = "na_05_oboro_a1_s_4_ex1".into();
+        let mut cards = OpponentCards {
+            revealed: vec![extra],
+            ..Default::default()
+        };
+        assert_eq!(cards.slots().special, [None; 3]);
+        for _ in 0..4 {
+            cards.revealed.push(KnownCard {
+                card: Card::new(47),
+                zone: CardZone::Special,
+                used: Some(true),
+            });
+        }
+        let slots = cards.slots();
+        assert_eq!(slots.other, vec![&cards.revealed[0], &cards.revealed[4]]);
     }
 }

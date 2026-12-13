@@ -3,8 +3,10 @@
 compile_error!("furu-insight requires Windows x64");
 
 mod cards;
+mod inference;
+pub use inference::HandPossibilities;
 mod process;
-pub use cards::{Card, CardSnapshot, CardZone, KnownCard, MyCards, OpponentCards};
+pub use cards::{Card, CardSnapshot, CardZone, KnownCard, MyCards, OpponentCards, OpponentSlots};
 
 use process::Process;
 use sha2::{Digest, Sha256};
@@ -52,6 +54,10 @@ const OPPONENT: i32 = 1 << 30;
 const KEYS: [i32; 5] = [DISTANCE, AURA, LIFE, AURA | OPPONENT, LIFE | OPPONENT];
 
 impl GameReader {
+    pub fn pid(&self) -> u32 {
+        self.process.pid
+    }
+
     pub fn attach() -> io::Result<Self> {
         let process = Process::open()?;
         check_hash(
