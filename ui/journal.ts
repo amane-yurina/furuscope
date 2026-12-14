@@ -1,5 +1,5 @@
 import {ReplayLibrary,type ReplayInventory} from './library.ts';
-import {appLanguage,indexArt,koreanCodes,overlayArtPath,resolveArt} from './art-index.ts';
+import {appLanguage,hasPortraits,indexArt,koreanCodes,overlayArtPath,resolveArt} from './art-index.ts';
 import {KoreanArt} from './korean-art.ts';
 import {ReplaySharing} from './sharing.ts';
 import type {Game} from '../core/decode.ts';
@@ -93,7 +93,7 @@ async function importFiles(paths:string[]|null){
 }
 let installing:Promise<void>|undefined;
 async function images(){
-  if(!config.settings.Images){
+  if(!config.settings.Images||!hasPortraits(artwork)){
     installing??=invoke('install_art').finally(()=>{installing=undefined;});
     try{await installing;artStatus='imagesReady';}catch{artStatus='imageFailure';}
   }else artStatus='imagesReady';

@@ -6,11 +6,15 @@ import {join,resolve} from 'node:path';
 import {once} from 'node:events';
 import {fixture,encode} from './fixture.ts';
 import korean from '../data/card-artwork-ko.json' with {type:'json'};
+import faces from '../data/faces.json' with {type:'json'};
 
 const root=await mkdtemp(join(tmpdir(),'furuscope-native-'));
 const folder=join(root,'fixtures');
 const isWindows=process.platform==='win32';
 await mkdir(folder);
+for(const key of Object.keys(faces)){
+  await copyFile('assets/Sakura.png',join(folder,'portrait_'+key+'.png'));
+}
 const koreanCache=process.argv[3];
 if(koreanCache){
   const dir=join(root,'artwork','ko');

@@ -1,6 +1,11 @@
 import {KOREAN_PRINTING_VERSION} from '../core/replay-codes.ts';
 import names from '../data/card-names.json' with {type:'json'};
 import korean from '../data/card-artwork-ko.json' with {type:'json'};
+import faces from '../data/faces.json' with {type:'json'};
+
+export function hasPortraits(base:ReturnType<typeof indexArt>){
+  return Object.keys(faces).every(key=>base.paths['portrait_'+key]);
+}
 
 const catalog=names as Record<string,string[]>;
 const uniqueTitles=new Map<string,string|null>();

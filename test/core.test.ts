@@ -27,7 +27,21 @@ import {ReplaySharing} from '../ui/sharing.ts';
 import {statistics} from '../core/statistics.ts';
 import {bars,barSeries,filterGroups,groupedBars} from '../ui/metrics.ts';
 import {gunzipSync} from 'node:zlib';
-import {appLanguage,indexArt,koreanCodes,overlayArtPath,resolveArt} from '../ui/art-index.ts';
+import {appLanguage,hasPortraits,indexArt,koreanCodes,overlayArtPath,resolveArt} from '../ui/art-index.ts';
+import faces from '../data/faces.json' with {type:'json'};
+
+test('portrait coverage includes custom and alternate forms independently of Korean cards',()=>{
+  const paths=Object.keys(faces).map(key=>'portrait_'+key+'.png');
+  const alternate='portrait_01_a1.png';
+  const partial=paths.filter(path=>path!==alternate);
+  assert.equal(hasPortraits(indexArt(['na_01_yurina_o_n_1.png'])),false);
+  assert.equal(hasPortraits(indexArt(partial)),false);
+  const base=indexArt(partial,['custom/'+alternate,'custom/portrait_01.png']);
+  assert.ok(hasPortraits(base));
+  for(const key of ['portrait_01','portrait_01_a1']){
+    assert.equal(resolveArt(base,new Map(),'ko',null,key).path,'custom/'+key+'.png');
+  }
+});
 import {KoreanArt} from '../ui/korean-art.ts';
 import koArt from '../data/card-artwork-ko.json' with {type:'json'};
 import {setImmediate as tick} from 'node:timers/promises';

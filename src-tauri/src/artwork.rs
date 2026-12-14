@@ -57,13 +57,65 @@ fn image_path(p: &Path) -> bool {
 #[tauri::command]
 pub async fn install_art(app: AppHandle, s: State<'_, Store>) -> Result<()> {
     let root = s.root.clone();
-    tauri::async_runtime::spawn_blocking(move || install(app, root))
+    let custom = s.settings.lock().unwrap()["Images"]
+        .as_str()
+        .is_some_and(|v| !v.is_empty());
+    tauri::async_runtime::spawn_blocking(move || install(app, root, custom))
         .await
         .map_err(err)?
 }
-fn install(app: AppHandle, root: PathBuf) -> Result<()> {
+type Faces = HashMap<String, [f64; 2]>;
+
+fn missing_faces(dir: &Path) -> Result<Faces> {
+    let mut faces: Faces =
+        serde_json::from_str(include_str!("../../data/faces.json")).map_err(err)?;
+    faces.retain(|key, _| !dir.join(format!("portrait_{key}.png")).is_file());
+    Ok(faces)
+}
+
+#[test]
+fn card_marker_does_not_hide_missing_faces() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    fs::write(dir.join(".index-v3"), b"3").unwrap();
+    fs::write(dir.join("portrait_01.png"), b"cached").unwrap();
+    let missing = missing_faces(dir).unwrap();
+    assert!(!missing.contains_key("01"));
+    assert!(missing.contains_key("01_a1"));
+}
+
+#[test]
+#[ignore = "requires furuyoni_commons_re.zip in Downloads"]
+fn restore_commons_faces() {
+    let file = File::open(
+        dirs::download_dir()
+            .unwrap()
+            .join("furuyoni_commons_re.zip"),
+    )
+    .unwrap();
+    let mut zip = zip::ZipArchive::new(file).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let faces = missing_faces(dir).unwrap();
+    assert!(!faces.is_empty());
+    extract_faces(&mut zip, dir, faces.clone()).unwrap();
+    for key in faces.keys() {
+        image::open(dir.join(format!("portrait_{key}.png"))).unwrap();
+    }
+    assert!(missing_faces(dir).unwrap().is_empty());
+    fs::remove_file(dir.join("portrait_01_a1.png")).unwrap();
+    let missing = missing_faces(dir).unwrap();
+    assert_eq!(missing.len(), 1);
+    extract_faces(&mut zip, dir, missing).unwrap();
+    assert!(missing_faces(dir).unwrap().is_empty());
+}
+
+fn install(app: AppHandle, root: PathBuf, custom: bool) -> Result<()> {
     let dir = root.join("commons-cards");
-    if dir.join(".index-v3").exists() {
+    let marker = dir.join(".index-v3");
+    let need_cards = !custom && !marker.is_file();
+    let faces = missing_faces(&dir)?;
+    if !need_cards && faces.is_empty() {
         return Ok(());
     }
     fs::create_dir_all(&dir).map_err(err)?;
@@ -106,6 +158,14 @@ fn install(app: AppHandle, root: PathBuf) -> Result<()> {
     };
     let _ = app.emit("art-progress", EXTRACTING);
     let mut zip = zip::ZipArchive::new(file).map_err(err)?;
+    if need_cards {
+        extract_cards(&mut zip, &dir)?;
+        atomic(&marker, b"3")?;
+    }
+    extract_faces(&mut zip, &dir, faces)
+}
+
+fn extract_cards(zip: &mut zip::ZipArchive<File>, dir: &Path) -> Result<()> {
     let catalog: HashMap<String, Vec<String>> =
         serde_json::from_str(include_str!("../../data/card-names.json")).map_err(err)?;
     let mut aliases = HashMap::<String, Option<String>>::new();
@@ -157,8 +217,11 @@ fn install(app: AppHandle, root: PathBuf) -> Result<()> {
     if sizes.is_empty() {
         return Err("No recognized cards in Commons archive".into());
     }
-    let faces: HashMap<String, [f64; 2]> =
-        serde_json::from_str(include_str!("../../data/faces.json")).map_err(err)?;
+    Ok(())
+}
+
+fn extract_faces(zip: &mut zip::ZipArchive<File>, dir: &Path, faces: Faces) -> Result<()> {
+    let mut missing = Vec::new();
     for (key, [x, y]) in faces {
         let file = match key.as_str() {
             "15_a1" => "furuyoni_re/tarots/tarot_15_korunu_a1.png".into(),
@@ -166,6 +229,7 @@ fn install(app: AppHandle, root: PathBuf) -> Result<()> {
             _ => format!("old_series/furuyoni_na/tarots/tarot_{key}.png"),
         };
         let Ok(mut f) = zip.by_name(&format!("furuyoni_commons_re/{file}")) else {
+            missing.push(key);
             continue;
         };
         let mut bytes = Vec::new();
@@ -180,10 +244,15 @@ fn install(app: AppHandle, root: PathBuf) -> Result<()> {
         let top = (im.height() as f64 * y / f64::from(FACE_REFERENCE_HEIGHT) - w as f64 / 2.)
             .round()
             .clamp(0., (im.height() - w) as f64) as u32;
+        let mut png = std::io::Cursor::new(Vec::new());
         im.crop_imm(left, top, w, w)
             .thumbnail(PORTRAIT_SIZE_PX, PORTRAIT_SIZE_PX)
-            .save(dir.join(format!("portrait_{key}.png")))
+            .write_to(&mut png, image::ImageFormat::Png)
             .map_err(err)?;
+        atomic(&dir.join(format!("portrait_{key}.png")), png.get_ref())?;
     }
-    atomic(&dir.join(".index-v3"), b"3")
+    if !missing.is_empty() {
+        return Err(format!("Missing Commons portraits: {}", missing.join(", ")));
+    }
+    Ok(())
 }
