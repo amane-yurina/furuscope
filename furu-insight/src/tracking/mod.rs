@@ -1,7 +1,6 @@
 //! The only owner of match-local state. Apply complete frames in log order.
 pub(crate) mod observation;
 mod ownership;
-mod poison;
 #[cfg(test)]
 mod tests;
 mod visibility;
@@ -9,10 +8,10 @@ mod visibility;
 use crate::catalog::NORMAL_COUNT;
 use crate::deck::DeckHistory;
 use crate::inference::{Inference, Movement};
-use crate::{CardSnapshot, CardZone, OpponentCards};
+use crate::mechanics::Mechanics;
+use crate::{CardSnapshot, OpponentCards};
 use observation::{Frame, GameEvent, LogCursor, Observations};
 use ownership::OwnershipTracker;
-use poison::Poisons;
 use visibility::VisibilityTracker;
 
 #[derive(Default)]
@@ -20,57 +19,12 @@ pub(crate) struct MatchTracker {
     cursor: LogCursor,
     ownership: OwnershipTracker,
     visibility: VisibilityTracker,
-    poisons: Poisons,
+    mechanics: Mechanics,
     deck: DeckHistory,
     inference: Inference,
 }
 
 impl MatchTracker {
-    fn on_event(&mut self, event: GameEvent, moves: &mut Vec<Movement>) {
-        use GameEvent::*;
-        match event {
-            ReplayStart => self.poisons = Poisons::default(),
-            Gap => {
-                self.poisons.gap();
-                moves.push(Movement::Gap);
-            }
-            InferenceGap => moves.push(Movement::Gap),
-            FromBag(id, card, zone) => self.poisons.send(id, card, zone),
-            ToBag(id) | Played(id) => self.poisons.remove(id),
-            DeckMove { from, to } => {
-                if to == Some(CardZone::Deck) {
-                    self.poisons.shuffle();
-                    if from == Some(CardZone::Hand) {
-                        self.poisons.lose(CardZone::Hand);
-                    }
-                }
-                if from == Some(CardZone::Deck) && to != Some(CardZone::Hand) {
-                    self.poisons.lose(CardZone::Deck);
-                }
-            }
-            Draw => {
-                if !self.poisons.draw() {
-                    moves.push(Movement::Draw);
-                }
-            }
-            Cover => moves.push(Movement::Cover),
-            LeaveHand => moves.push(Movement::LeaveHand),
-            Return(id, zone) => {
-                if !self.poisons.locate(id, zone) {
-                    moves.push(Movement::Return(id, zone));
-                }
-            }
-            Reshuffle => {
-                self.poisons.shuffle();
-                moves.push(Movement::Reshuffle);
-            }
-            Transferred(id) => {
-                if !self.poisons.ids().any(|sent| sent == id) {
-                    moves.push(Movement::Gap);
-                }
-            }
-        }
-    }
     pub(crate) fn cursor(&self) -> LogCursor {
         self.cursor
     }
@@ -95,7 +49,7 @@ impl MatchTracker {
             if let GameEvent::Transferred(id) = event {
                 observed.transferred.insert(id);
             }
-            self.on_event(event, &mut events);
+            self.mechanics.on_event(event, &mut events);
         }
         observed.mine.before_deal &= counts
             .is_some_and(|z| z.deck == NORMAL_COUNT && z.hand == 0 && z.covered == 0)
@@ -114,10 +68,11 @@ impl MatchTracker {
         let mut opponent = self.resolve_cards(&mut observed);
         self.cursor = cursor;
         me.initial_deck = self.deck.update(observed.mine);
+        let additional = self.mechanics.additional();
+        additional.record(&mut opponent);
         if let Some(counts) = counts {
             let (hand, deck) =
-                self.poisons
-                    .infer(&mut self.inference, &self.visibility.seen, counts, &events);
+                additional.infer(&mut self.inference, &self.visibility.seen, counts, &events);
             opponent.hand = Some(hand);
             opponent.deck = Some(deck);
         } else {
@@ -127,17 +82,17 @@ impl MatchTracker {
     }
 
     fn resolve_cards(&mut self, observed: &mut Observations) -> OpponentCards {
-        self.ownership
-            .update(observed, self.deck.has_specials(), self.poisons.ids());
+        self.ownership.update(
+            observed,
+            self.deck.has_specials(),
+            self.mechanics.local_instances(),
+        );
         if self.visibility.correct(&self.ownership, observed) {
             self.inference = Inference::default();
         }
-        let mut result = self
-            .visibility
+        self.visibility
             .observe(&self.ownership, observed, |id, zone| {
-                self.poisons.locate(id, zone);
-            });
-        self.poisons.record(&mut result);
-        result
+                self.mechanics.locate(id, zone);
+            })
     }
 }

@@ -8,6 +8,7 @@ mod deck;
 pub use deck::{CardVisibility, DeckStatus, InitialDeck, NormalCard, SpecialCard, SpecialStatus};
 mod inference;
 pub use inference::{DeckPossibilities, HandPossibilities};
+mod mechanics;
 mod process;
 mod reader;
 mod tracking;

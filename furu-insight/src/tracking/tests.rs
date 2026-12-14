@@ -1,8 +1,8 @@
 use super::*;
+use crate::CardZone::{self, Hand};
 use crate::{inference::Counts, Card, KnownCard, OpponentSlots, SpecialStatus};
 use observation::CardOwner;
 use std::collections::HashSet;
-use CardZone::Hand;
 
 impl MatchTracker {
     fn resolve(&mut self, game: usize, observed: &mut Observations) -> OpponentCards {
