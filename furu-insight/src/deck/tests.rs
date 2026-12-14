@@ -18,6 +18,59 @@ fn deal() -> Observation {
 }
 
 #[test]
+fn hagane_extra_does_not_count_toward_the_seven_starting_cards() {
+    let mut obs = deal();
+    obs.selected.insert(
+        0,
+        (
+            51,
+            Card {
+                id: 779,
+                key: "re_08_hagane_a1_s_1_ex1".into(),
+            },
+        ),
+    );
+    let mut history = DeckHistory::default();
+    let mut partial = deal();
+    partial.selected.pop();
+    partial.selected.push(obs.selected[0].clone());
+    assert!(history.update(partial).is_none());
+    let deck = history.update(obs).unwrap();
+    assert_eq!(deck.normal.len(), 7);
+    assert!(deck.normal.iter().all(|row| row.card.id != 779));
+    assert_eq!(deck.special.len(), 3);
+}
+
+#[test]
+fn opening_selection_and_overlay_contract_survive_missing_zones() {
+    let mut history = DeckHistory::default();
+    let mut opening = deal();
+    opening.zones.insert(1, CardZone::Deck);
+    opening.specials[0].2 = SpecialStatus::Used;
+    let deck = history.update(opening).unwrap();
+    let payload = serde_json::to_value(&deck).unwrap();
+    assert_eq!(
+        payload["normal"][0],
+        serde_json::json!({
+            "card": {"id": 1, "key": "card_1"}, "zone": "deck",
+            "deckStatus": "inDeck", "visibility": "hidden"
+        })
+    );
+    assert_eq!(
+        payload["special"][1],
+        serde_json::json!({
+            "card": {"id": 8, "key": "card_8"}, "status": "used", "visibility": "revealed"
+        })
+    );
+    let later = history.update(Observation::default()).unwrap();
+    assert_eq!(later.normal.len(), 7);
+    assert_eq!(later.special.len(), 3);
+    assert_eq!(later.normal[0].deck_status, DeckStatus::Possible);
+    assert_eq!(later.special[0].status, SpecialStatus::Unknown);
+    assert_eq!(later.special[1].visibility, CardVisibility::Revealed);
+}
+
+#[test]
 fn public_history_survives_reshuffle_and_special_reuse() {
     let mut history = DeckHistory::default();
     let mut first = deal();

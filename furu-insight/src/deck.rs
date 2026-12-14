@@ -101,7 +101,7 @@ impl DeckHistory {
         }
     }
 
-    pub fn update(&mut self, obs: Observation) -> Option<InitialDeck> {
+    pub fn update(&mut self, mut obs: Observation) -> Option<InitialDeck> {
         self.from_start.get_or_insert(obs.before_deal);
         self.public.extend(obs.public);
         for (&id, &zone) in &obs.zones {
@@ -117,9 +117,13 @@ impl DeckHistory {
                 self.public.insert(*id);
             }
         }
-        if self.normal.is_empty() && obs.selected.len() == 7 {
-            self.normal = obs.selected;
-            self.normal.sort_by(|a, b| a.1.key.cmp(&b.1.key));
+        if self.normal.is_empty() {
+            // The selection list can also contain generated cards such as Tempered Attack.
+            obs.selected.retain(|(_, card)| !card.key.contains("_ex"));
+            if obs.selected.len() == 7 {
+                self.normal = obs.selected;
+                self.normal.sort_by(|a, b| a.1.key.cmp(&b.1.key));
+            }
         }
         if self.special.is_empty() && obs.specials.len() == 3 {
             self.special = obs
