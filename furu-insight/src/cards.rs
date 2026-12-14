@@ -350,6 +350,10 @@ struct Players {
     remote: i32,
 }
 impl Players {
+    fn can_confirm(&self, player: i32, private: i32) -> bool {
+        self.owner(player) == CardOwner::Local && (private == 0 || private == self.local)
+    }
+
     fn owner(&self, id: i32) -> CardOwner {
         if id <= 0 || self.local == self.remote {
             CardOwner::Unknown
@@ -372,6 +376,23 @@ struct Observations {
     public: Vec<(i32, KnownCard)>,
 }
 impl Observations {
+    fn shown(&mut self, instance: i32, owner: CardOwner, card: Card, public: bool) {
+        // Confirming our own cards does not show them to the other player.
+        if !public && owner != CardOwner::Opponent {
+            return;
+        }
+        self.owner(instance, owner);
+        // A log entry proves identity, not current location. Live zones are read later.
+        self.public.push((
+            instance,
+            KnownCard {
+                card,
+                zone: CardZone::Unknown,
+                used: None,
+            },
+        ));
+    }
+
     fn owner(&mut self, id: i32, owner: CardOwner) {
         if owner == CardOwner::Unknown {
             return;
@@ -492,8 +513,44 @@ impl Board<'_> {
         Ok(())
     }
 
-    // Only confirmed public plays in the battle UI log. Never resolve a
-    // historical instance against its current (potentially private) state.
+    // Look up UI card data only for the exact IDs in an explicit reveal.
+    // Never follow the opponent's hand list or read its current location.
+    fn shown_card(
+        &self,
+        instance: i32,
+        observed: &mut Observations,
+        public: bool,
+    ) -> io::Result<()> {
+        if instance <= 0 {
+            return Ok(());
+        }
+        let data = self.p.lookup(self.p.pointer(self.game + 72)?, instance)?;
+        if data == 0 {
+            return Ok(());
+        }
+        let id = self.p.int(data + 16)?;
+        let state = self.p.lookup(self.states, instance)?;
+        if id > 0 && state != 0 && self.p.int(state + 16)? == instance {
+            let owner = self.players.owner(self.p.int(state + 20)?);
+            observed.shown(instance, owner, Card::new(id as u32), public);
+        }
+        Ok(())
+    }
+
+    fn confirm_cards(&self, payload: usize, observed: &mut Observations) -> io::Result<()> {
+        let ids = self.p.pointer(payload + 16)?;
+        if !self.p.class_matches(ids, b"Int32[]\0")? {
+            return Ok(());
+        }
+        let len = self.p.pointer(ids + 24)?;
+        if len <= 256 {
+            for i in 0..len {
+                self.shown_card(self.p.int(ids + 32 + 4 * i)?, observed, false)?;
+            }
+        }
+        Ok(())
+    }
+
     fn public_plays(
         &self,
         log: usize,
@@ -529,24 +586,36 @@ impl Board<'_> {
                 continue;
             }
             let action = self.p.pointer(record + 32)?;
-            if action == 0 || self.p.int(action + 36)? != 0 {
+            if action == 0 {
+                events.push(Movement::Gap);
+                continue;
+            }
+            let private = self.p.int(action + 36)?;
+            if private != 0 && self.players.owner(private) != CardOwner::Local {
+                events.push(Movement::Gap);
+                continue;
+            }
+            let payload = self.p.pointer(action + 40)?;
+            if self.players.can_confirm(self.p.int(action + 16)?, private)
+                && self
+                    .p
+                    .class_matches(payload, b"RequestConfirmCardsPayload\0")?
+            {
+                self.confirm_cards(payload, observed)?;
+            }
+            if private != 0 {
                 events.push(Movement::Gap);
                 continue;
             }
             let kind = self.p.int(action + 20)?;
             if let Some(z) = zones.filter(|_| start > 0) {
-                if kind == 1
-                    && self
-                        .movement(z, self.p.pointer(action + 40)?, events)
-                        .is_err()
-                {
+                if kind == 1 && self.movement(z, payload, events).is_err() {
                     events.push(Movement::Gap);
                 }
                 if kind == 3 && self.p.int(action + 16)? == opponent {
                     events.push(Movement::Reshuffle)
                 }
             }
-            let payload = self.p.pointer(action + 40)?;
             if kind != 206 {
                 if kind == 1
                     && self.p.class_matches(payload, b"CardMovePayload\0")?
@@ -557,7 +626,9 @@ impl Board<'_> {
                     events.push(Movement::Gap);
                 }
                 if self.p.class_matches(payload, b"ShowCardPayload\0")? {
-                    observed.mine.public.insert(self.p.int(payload + 16)?);
+                    let instance = self.p.int(payload + 16)?;
+                    observed.mine.public.insert(instance);
+                    self.shown_card(instance, observed, true)?;
                 }
                 continue;
             }
@@ -910,6 +981,39 @@ mod tests {
             )
         }
     }
+    #[test]
+    fn confirmation_only_for_the_local_viewer() {
+        let players = Players {
+            local: 1,
+            remote: 2,
+        };
+        assert!(players.can_confirm(1, 0));
+        assert!(players.can_confirm(1, 1));
+        assert!(!players.can_confirm(2, 0));
+        assert!(!players.can_confirm(1, 2));
+        assert!(!players.can_confirm(2, 2));
+        assert!(!players.can_confirm(0, 0));
+    }
+
+    #[test]
+    fn shown_cards_survive_closing_the_dialog_without_assuming_hand_location() {
+        let mut history = History::default();
+        let mut obs = Observations::default();
+        obs.shown(1, CardOwner::Local, Card::new(70), false);
+        obs.shown(2, CardOwner::Opponent, Card::new(70), false);
+        obs.shown(3, CardOwner::Opponent, Card::new(71), false);
+        obs.shown(2, CardOwner::Opponent, Card::new(70), true);
+        obs.shown(4, CardOwner::Local, Card::new(72), true);
+        let cards = history.resolve(1, &mut obs).revealed;
+        assert_eq!(obs.mine.public, HashSet::from([4]));
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].card.id, 70);
+        assert_eq!(cards[1].card.id, 71);
+        assert!(cards.iter().all(|c| c.zone == CardZone::Unknown));
+        assert_eq!(history.update(1, vec![]).revealed, cards);
+        assert!(history.update(2, vec![]).revealed.is_empty());
+    }
+
     #[test]
     fn local_selection_wins_even_if_both_players_use_the_same_card() {
         let mut history = History::default();
