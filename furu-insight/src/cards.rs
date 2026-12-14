@@ -1,6 +1,10 @@
 mod poison;
 use crate::deck::{DeckHistory, InitialDeck, Observation, SpecialStatus};
 use crate::inference::{Counts, DeckPossibilities, HandPossibilities, Inference, Movement};
+use crate::offset::{
+    action, array, battle_log, card_data, card_move, class, confirm, dict, entry, face, game, list,
+    manager, play, player, record, show, state, text, ui, unity, using_item, using_view, zone,
+};
 use crate::{process::Process, GameReader, OPPONENT};
 use poison::Poisons;
 use std::{
@@ -241,6 +245,13 @@ const SPECIAL: i32 = 261;
 const ENHANCE: i32 = 262;
 const USING: i32 = 263;
 
+// ActionType wire values, also used by core/replay-codes.ts.
+mod action_type {
+    pub const MOVE_CARD: i32 = 1;
+    pub const SHUFFLE_DECK: i32 = 3;
+    pub const UPDATE_USING_CARD: i32 = 206;
+}
+
 impl Process {
     fn class_matches<const N: usize>(&self, obj: usize, name: &[u8; N]) -> io::Result<bool> {
         if obj == 0 {
@@ -250,7 +261,7 @@ impl Process {
         if class == 0 {
             return Ok(false);
         }
-        let label = self.pointer(class + 16)?;
+        let label = self.pointer(class + class::NAME)?;
         Ok(label != 0 && self.read::<N>(label)? == *name)
     }
 
@@ -258,26 +269,28 @@ impl Process {
         if fields == 0 {
             return Ok(0);
         }
-        let ui = self.pointer(fields + 24)?;
+        let ui = self.pointer(fields + manager::UI)?;
         if ui == 0 {
             return Ok(0);
         }
-        let panels = self.pointer(ui + 16)?;
+        let panels = self.pointer(ui + ui::PANELS)?;
         if panels == 0 {
             return Ok(0);
         }
-        let entries = self.pointer(panels + 24)?;
-        let count = self.int(panels + 32)?;
+        let entries = self.pointer(panels + dict::ENTRIES)?;
+        let count = self.int(panels + dict::COUNT)?;
         if entries == 0
             || !(1..=256).contains(&count)
-            || count as usize > self.pointer(entries + 24)?
+            || count as usize > self.pointer(entries + array::LENGTH)?
         {
             return Ok(0);
         }
         for i in 0..count as usize {
-            let panel = self.pointer(entries + 32 + 24 * i + 16)?;
-            if self.class_matches(panel, b"UIBattleLogPanel\0")? && self.pointer(panel + 16)? != 0 {
-                return self.pointer(panel + 112);
+            let panel = self.pointer(entries + array::DATA + entry::SIZE * i + entry::VALUE)?;
+            if self.class_matches(panel, b"UIBattleLogPanel\0")?
+                && self.pointer(panel + unity::CACHED_PTR)? != 0
+            {
+                return self.pointer(panel + battle_log::RECORDS);
             }
         }
         Ok(0)
@@ -296,18 +309,18 @@ impl Process {
         if dict == 0 {
             return Ok(0);
         }
-        let entries = self.pointer(dict + 24)?;
-        let count = self.int(dict + 32)?;
+        let entries = self.pointer(dict + dict::ENTRIES)?;
+        let count = self.int(dict + dict::COUNT)?;
         if entries == 0 || count == 0 {
             return Ok(0);
         }
-        if !(1..=1024).contains(&count) || count as usize > self.pointer(entries + 24)? {
+        if !(1..=1024).contains(&count) || count as usize > self.pointer(entries + array::LENGTH)? {
             return Err(ErrorKind::InvalidData.into());
         }
         for index in 0..count as usize {
-            let entry = entries + 32 + index * 24;
-            if self.int(entry + 8)? == key && self.int(entry)? >= 0 {
-                return self.pointer(entry + 16);
+            let entry = entries + array::DATA + index * entry::SIZE;
+            if self.int(entry + entry::KEY)? == key && self.int(entry)? >= 0 {
+                return self.pointer(entry + entry::VALUE);
             }
         }
         Ok(0)
@@ -318,19 +331,24 @@ impl Process {
         if list == 0 {
             return Ok((0, 0));
         }
-        let size = self.int(list + 24)?;
+        let size = self.int(list + list::SIZE)?;
         if size == 0 {
             return Ok((0, 0));
         }
-        let array = self.pointer(list + 16)?;
-        if array == 0 || !(1..=256).contains(&size) || size as usize > self.pointer(array + 24)? {
+        let array = self.pointer(list + list::ITEMS)?;
+        if array == 0
+            || !(1..=256).contains(&size)
+            || size as usize > self.pointer(array + array::LENGTH)?
+        {
             return Err(ErrorKind::InvalidData.into());
         }
-        Ok((array + 32, size as usize))
+        Ok((array + array::DATA, size as usize))
     }
     fn ids(&self, field: usize) -> io::Result<Vec<i32>> {
         let (items, len) = self.list(field)?;
-        (0..len).map(|i| self.int(items + i * 4)).collect()
+        (0..len)
+            .map(|i| self.int(items + i * size_of::<i32>()))
+            .collect()
     }
 }
 
@@ -446,7 +464,7 @@ impl PublicZones {
 }
 
 impl Board<'_> {
-    // Expose only the UI count and zone number. Never follow the list at +48.
+    // Expose only the UI count and zone number. Never follow the list at zone::CARDS.
     fn public_counts(&self) -> io::Result<Option<PublicZones>> {
         let mut headers = [(0, 0); 5];
         for (slot, kind) in headers
@@ -455,14 +473,14 @@ impl Board<'_> {
         {
             let view = self.p.lookup(self.zones, OPPONENT | kind)?;
             if view == 0
-                || self.p.pointer(view + 16)? == 0
-                || self.p.flag(view + 32)? != 0
-                || self.p.int(view + 44)? != kind
+                || self.p.pointer(view + unity::CACHED_PTR)? == 0
+                || self.p.flag(view + zone::IS_LOCAL)? != 0
+                || self.p.int(view + zone::KIND)? != kind
             {
                 return Ok(None);
             }
-            let count = self.p.int(view + 36)?;
-            let id = self.p.int(view + 40)?;
+            let count = self.p.int(view + zone::COUNT)?;
+            let id = self.p.int(view + zone::ID)?;
             if !(0..=256).contains(&count) || id <= 0 {
                 return Ok(None);
             }
@@ -485,10 +503,13 @@ impl Board<'_> {
 
     fn local_bag(&self) -> io::Result<Option<i32>> {
         let view = self.p.lookup(self.zones, POISON)?;
-        if view == 0 || self.p.flag(view + 32)? != 1 || self.p.int(view + 44)? != POISON {
+        if view == 0
+            || self.p.flag(view + zone::IS_LOCAL)? != 1
+            || self.p.int(view + zone::KIND)? != POISON
+        {
             return Ok(None);
         }
-        let id = self.p.int(view + 40)?;
+        let id = self.p.int(view + zone::ID)?;
         Ok((id > 0).then_some(id))
     }
 
@@ -505,17 +526,17 @@ impl Board<'_> {
             events.push(Movement::Gap);
             return Ok(());
         }
-        let from = self.p.int(payload + 16)?;
-        let to = self.p.int(payload + 20)?;
+        let from = self.p.int(payload + card_move::FROM)?;
+        let to = self.p.int(payload + card_move::TO)?;
         if Some(from) == bag {
             if let Some(zone @ (CardZone::Hand | CardZone::Deck)) = z.destination(to) {
                 // The sender knows their own choice even for a face-down transfer.
-                for id in self.p.ids(payload + 24)? {
+                for id in self.p.ids(payload + card_move::CARD_IDS)? {
                     if id <= 0 {
                         continue;
                     }
                     let state = self.p.lookup(self.states, id)?;
-                    if state == 0 || self.p.int(state + 16)? != id {
+                    if state == 0 || self.p.int(state + state::INSTANCE)? != id {
                         continue;
                     }
                     if let Some(card) = self.identity(id, state)? {
@@ -526,7 +547,7 @@ impl Board<'_> {
             }
         }
         if Some(to) == bag {
-            for id in self.p.ids(payload + 24)? {
+            for id in self.p.ids(payload + card_move::CARD_IDS)? {
                 observed.poisons.remove(id);
             }
             return Ok(());
@@ -542,8 +563,12 @@ impl Board<'_> {
         }
         if (from == z.deck && to == z.hand) || from == z.hand {
             // Read only the number of moved cards, never the hidden IDs.
-            let list = self.p.pointer(payload + 24)?;
-            let count = if list == 0 { 0 } else { self.p.int(list + 24)? };
+            let list = self.p.pointer(payload + card_move::CARD_IDS)?;
+            let count = if list == 0 {
+                0
+            } else {
+                self.p.int(list + list::SIZE)?
+            };
             let movement = if from == z.deck {
                 Movement::Draw
             } else if to == z.covered {
@@ -563,10 +588,12 @@ impl Board<'_> {
                 observed.poisons.gap();
                 events.push(Movement::Gap);
             }
-        } else if (from == z.discard || from == z.enhancement) && self.p.flag(payload + 32)? == 1 {
+        } else if (from == z.discard || from == z.enhancement)
+            && self.p.flag(payload + card_move::FACE_UP)? == 1
+        {
             if let Some(zone) = z.destination(to) {
                 // Only the IDs already face up at the public source can be referenced.
-                for id in self.p.ids(payload + 24)? {
+                for id in self.p.ids(payload + card_move::CARD_IDS)? {
                     if !observed.poisons.locate(id, zone) {
                         events.push(Movement::Return(id, zone))
                     }
@@ -589,28 +616,34 @@ impl Board<'_> {
         if instance <= 0 {
             return Ok(());
         }
-        let data = self.p.lookup(self.p.pointer(self.game + 72)?, instance)?;
+        let data = self
+            .p
+            .lookup(self.p.pointer(self.game + game::CARD_DATA)?, instance)?;
         if data == 0 {
             return Ok(());
         }
-        let id = self.p.int(data + 16)?;
+        let id = self.p.int(data + card_data::ID)?;
         let state = self.p.lookup(self.states, instance)?;
-        if id > 0 && state != 0 && self.p.int(state + 16)? == instance {
-            let owner = self.players.owner(self.p.int(state + 20)?);
+        if id > 0 && state != 0 && self.p.int(state + state::INSTANCE)? == instance {
+            let owner = self.players.owner(self.p.int(state + state::OWNER)?);
             observed.shown(instance, owner, Card::new(id as u32), public);
         }
         Ok(())
     }
 
     fn confirm_cards(&self, payload: usize, observed: &mut Observations) -> io::Result<()> {
-        let ids = self.p.pointer(payload + 16)?;
+        let ids = self.p.pointer(payload + confirm::CARD_IDS)?;
         if !self.p.class_matches(ids, b"Int32[]\0")? {
             return Ok(());
         }
-        let len = self.p.pointer(ids + 24)?;
+        let len = self.p.pointer(ids + array::LENGTH)?;
         if len <= 256 {
             for i in 0..len {
-                self.shown_card(self.p.int(ids + 32 + 4 * i)?, observed, false)?;
+                self.shown_card(
+                    self.p.int(ids + array::DATA + size_of::<i32>() * i)?,
+                    observed,
+                    false,
+                )?;
             }
         }
         Ok(())
@@ -632,12 +665,12 @@ impl Board<'_> {
             return Ok(0);
         }
         let opponent = self.players.remote;
-        let records = self.p.pointer(log + 16)?;
-        let count = self.p.int(log + 24)?;
+        let records = self.p.pointer(log + list::ITEMS)?;
+        let count = self.p.int(log + list::SIZE)?;
         if opponent <= 0
             || records == 0
             || !(1..=32768).contains(&count)
-            || count as usize > self.p.pointer(records + 24)?
+            || count as usize > self.p.pointer(records + array::LENGTH)?
         {
             return Ok(0);
         }
@@ -657,41 +690,52 @@ impl Board<'_> {
             None
         };
         for i in start..count {
-            let record = self.p.pointer(records + 32 + i * 8)?;
+            let record = self
+                .p
+                .pointer(records + array::DATA + i * size_of::<usize>())?;
             if record == 0 {
                 observed.poisons.gap();
                 events.push(Movement::Gap);
                 continue;
             }
-            let action = self.p.pointer(record + 32)?;
+            let action = self.p.pointer(record + record::ACTION)?;
             if action == 0 {
                 observed.poisons.gap();
                 events.push(Movement::Gap);
                 continue;
             }
-            let private = self.p.int(action + 36)?;
+            let private = self.p.int(action + action::PRIVATE_FOR)?;
             if private != 0 && self.players.owner(private) != CardOwner::Local {
-                if matches!(self.p.int(action + 20)?, 1 | 3) {
+                if matches!(
+                    self.p.int(action + action::KIND)?,
+                    action_type::MOVE_CARD | action_type::SHUFFLE_DECK
+                ) {
                     observed.poisons.gap();
                 }
                 events.push(Movement::Gap);
                 continue;
             }
-            let payload = self.p.pointer(action + 40)?;
-            if self.players.can_confirm(self.p.int(action + 16)?, private)
+            let payload = self.p.pointer(action + action::PAYLOAD)?;
+            if self
+                .players
+                .can_confirm(self.p.int(action + action::PLAYER)?, private)
                 && self
                     .p
                     .class_matches(payload, b"RequestConfirmCardsPayload\0")?
             {
                 self.confirm_cards(payload, observed)?;
             }
-            let kind = self.p.int(action + 20)?;
+            let kind = self.p.int(action + action::KIND)?;
             if let Some(z) = zones {
-                if kind == 1 && self.movement(z, payload, bag, observed, events).is_err() {
+                if kind == action_type::MOVE_CARD
+                    && self.movement(z, payload, bag, observed, events).is_err()
+                {
                     observed.poisons.gap();
                     events.push(Movement::Gap);
                 }
-                if kind == 3 && self.p.int(action + 16)? == opponent {
+                if kind == action_type::SHUFFLE_DECK
+                    && self.p.int(action + action::PLAYER)? == opponent
+                {
                     observed.poisons.shuffle();
                     events.push(Movement::Reshuffle)
                 }
@@ -700,13 +744,13 @@ impl Board<'_> {
                 events.push(Movement::Gap);
                 continue;
             }
-            if kind != 206 {
-                if kind == 1
+            if kind != action_type::UPDATE_USING_CARD {
+                if kind == action_type::MOVE_CARD
                     && self.p.class_matches(payload, b"CardMovePayload\0")?
-                    && self.p.flag(payload + 33)? == 1
-                    && self.p.flag(payload + 32)? == 1
+                    && self.p.flag(payload + card_move::CHANGE_OWNER)? == 1
+                    && self.p.flag(payload + card_move::FACE_UP)? == 1
                 {
-                    for id in self.p.ids(payload + 24)? {
+                    for id in self.p.ids(payload + card_move::CARD_IDS)? {
                         observed.transferred.insert(id);
                         if !observed.poisons.ids().any(|sent| sent == id) {
                             events.push(Movement::Gap);
@@ -714,17 +758,19 @@ impl Board<'_> {
                     }
                 }
                 if self.p.class_matches(payload, b"ShowCardPayload\0")? {
-                    let instance = self.p.int(payload + 16)?;
+                    let instance = self.p.int(payload + show::INSTANCE)?;
                     observed.mine.public.insert(instance);
                     self.shown_card(instance, observed, true)?;
                 }
                 continue;
             }
-            if !self.p.class_matches(payload, b"CardPayload\0")? || self.p.int(payload + 20)? != 0 {
+            if !self.p.class_matches(payload, b"CardPayload\0")?
+                || self.p.int(payload + play::PROXY)? != 0
+            {
                 continue;
             }
-            let instance = self.p.int(payload + 16)?;
-            let id = self.p.int(payload + 24)?;
+            let instance = self.p.int(payload + play::INSTANCE)?;
+            let id = self.p.int(payload + play::DATA_ID)?;
             if instance > 0 && id > 0 {
                 observed.poisons.remove(instance);
                 observed.public.push((
@@ -746,9 +792,9 @@ impl Board<'_> {
         }
         let view = self.p.lookup(self.zones, key)?;
         if view == 0
-            || self.p.pointer(view + 16)? == 0
-            || self.p.flag(view + 32)? != u8::from(key & OPPONENT == 0)
-            || self.p.int(view + 44)? != key & !OPPONENT
+            || self.p.pointer(view + unity::CACHED_PTR)? == 0
+            || self.p.flag(view + zone::IS_LOCAL)? != u8::from(key & OPPONENT == 0)
+            || self.p.int(view + zone::KIND)? != key & !OPPONENT
         {
             return Ok(0);
         }
@@ -756,21 +802,25 @@ impl Board<'_> {
     }
 
     fn identity(&self, instance: i32, state: usize) -> io::Result<Option<Card>> {
-        let id = self.p.int(state + 28)?;
+        let id = self.p.int(state + state::DATA_ID)?;
         if id <= 0 {
             return Ok(None);
         }
         let mut card = Card::new(id as u32);
         if !IDS.contains_key(&card.id) {
-            let data = self.p.lookup(self.p.pointer(self.game + 72)?, instance)?;
-            if data != 0 && self.p.int(data + 16)? == id {
-                let code = self.p.pointer(data + 24)?;
+            let data = self
+                .p
+                .lookup(self.p.pointer(self.game + game::CARD_DATA)?, instance)?;
+            if data != 0 && self.p.int(data + card_data::ID)? == id {
+                let code = self.p.pointer(data + card_data::CODE)?;
                 if code != 0 {
-                    let len = self.p.int(code + 16)?;
+                    let len = self.p.int(code + text::LENGTH)?;
                     if (1..=96).contains(&len) {
                         let mut units = Vec::with_capacity(len as usize);
                         for i in 0..len as usize {
-                            units.push(u16::from_le_bytes(self.p.read(code + 20 + i * 2)?));
+                            units.push(u16::from_le_bytes(
+                                self.p.read(code + text::CHARS + i * size_of::<u16>())?,
+                            ));
                         }
                         let key = String::from_utf16_lossy(&units)
                             .to_ascii_lowercase()
@@ -787,7 +837,7 @@ impl Board<'_> {
 
     fn read_deck(&self, me: &mut MyCards, observed: &mut Observations) -> io::Result<()> {
         let obs = &mut observed.mine;
-        let selected = self.p.ids(self.game + 96)?;
+        let selected = self.p.ids(self.game + game::SELECTED_CARDS)?;
         observed
             .selected
             .extend(selected.iter().copied().filter(|id| *id > 0));
@@ -795,7 +845,7 @@ impl Board<'_> {
         if deck == 0 {
             return Ok(());
         }
-        let count = self.p.int(deck + 36)?;
+        let count = self.p.int(deck + zone::COUNT)?;
         if !(0..=256).contains(&count) {
             return Err(ErrorKind::InvalidData.into());
         }
@@ -804,14 +854,14 @@ impl Board<'_> {
             me.unknown_deck_count = count as usize;
             return Ok(());
         }
-        let zone_id = self.p.int(deck + 40)?;
+        let zone_id = self.p.int(deck + zone::ID)?;
         obs.before_deal = count == 7;
         // The selection list contains local instance IDs. Never walk the draw pile.
         for instance in selected {
             let state = self.p.lookup(self.states, instance)?;
-            if state != 0 && owner > 0 && self.p.int(state + 20)? == owner {
+            if state != 0 && owner > 0 && self.p.int(state + state::OWNER)? == owner {
                 if let Some(card) = self.identity(instance, state)? {
-                    if self.p.int(state + 24)? == zone_id {
+                    if self.p.int(state + state::ZONE)? == zone_id {
                         obs.zones.insert(instance, CardZone::Deck);
                         me.deck.push(card.clone());
                     }
@@ -833,39 +883,39 @@ impl Board<'_> {
         if view == 0 {
             return Ok(());
         }
-        let (items, len) = self.p.list(view + 72)?;
+        let (items, len) = self.p.list(view + using_view::ITEMS)?;
         for i in 0..len {
-            let item = self.p.pointer(items + i * 8)?;
-            if item == 0 || self.p.flag(item + 176)? != 0 {
+            let item = self.p.pointer(items + i * size_of::<usize>())?;
+            if item == 0 || self.p.flag(item + using_item::IS_EFFECT)? != 0 {
                 continue;
             }
-            let face = self.p.pointer(item + 64)?;
-            if face == 0 || self.p.flag(face + 68)? != 1 {
+            let face = self.p.pointer(item + using_item::FACE)?;
+            if face == 0 || self.p.flag(face + face::FACE_UP)? != 1 {
                 continue;
             }
-            let declaration = self.p.pointer(item + 192)?;
-            if declaration != 0 && self.p.int(declaration + 20)? != 0 {
+            let declaration = self.p.pointer(item + using_item::DECLARATION)?;
+            if declaration != 0 && self.p.int(declaration + play::PROXY)? != 0 {
                 continue;
             }
             // Only use the rendered front. A declaration can have a separate proxy.
-            let id = self.p.int(face + 64)?;
-            let instance = self.p.int(item + 168)?;
-            let owner = self.p.int(item + 180)?;
+            let id = self.p.int(face + face::DATA_ID)?;
+            let instance = self.p.int(item + using_item::INSTANCE)?;
+            let owner = self.p.int(item + using_item::OWNER)?;
             if id > 0
                 && instance > 0
-                && self.p.flag(face + 68)? == 1
-                && self.p.pointer(item + 64)? == face
-                && self.p.int(item + 168)? == instance
-                && self.p.int(face + 64)? == id
-                && self.p.int(item + 180)? == owner
+                && self.p.flag(face + face::FACE_UP)? == 1
+                && self.p.pointer(item + using_item::FACE)? == face
+                && self.p.int(item + using_item::INSTANCE)? == instance
+                && self.p.int(face + face::DATA_ID)? == id
+                && self.p.int(item + using_item::OWNER)? == owner
             {
                 // Cross-check the public play area before trusting a recycled UI item.
                 let state = self.p.lookup(self.states, instance)?;
                 if state == 0
-                    || self.p.int(state + 16)? != instance
-                    || self.p.int(state + 24)? != self.p.int(view + 40)?
-                    || self.p.int(state + 28)? != id
-                    || self.p.int(state + 20)? != owner
+                    || self.p.int(state + state::INSTANCE)? != instance
+                    || self.p.int(state + state::ZONE)? != self.p.int(view + zone::ID)?
+                    || self.p.int(state + state::DATA_ID)? != id
+                    || self.p.int(state + state::OWNER)? != owner
                 {
                     continue;
                 }
@@ -900,17 +950,19 @@ impl Board<'_> {
             if view == 0 {
                 continue;
             }
-            let zone_id = self.p.int(view + 40)?;
-            for instance in self.p.ids(view + 48)? {
+            let zone_id = self.p.int(view + zone::ID)?;
+            for instance in self.p.ids(view + zone::CARDS)? {
                 let state = self.p.lookup(self.states, instance)?;
-                if state == 0 || self.p.int(state + 24)? != zone_id {
+                if state == 0 || self.p.int(state + state::ZONE)? != zone_id {
                     continue;
                 }
                 let Some(card) = self.identity(instance, state)? else {
                     continue;
                 };
-                let owner = self.players.owner(self.p.int(state + 20)?);
-                if self.p.int(state + 16)? != instance || self.p.int(state + 24)? != zone_id {
+                let owner = self.players.owner(self.p.int(state + state::OWNER)?);
+                if self.p.int(state + state::INSTANCE)? != instance
+                    || self.p.int(state + state::ZONE)? != zone_id
+                {
                     continue;
                 }
                 if matches!(key, HAND | COVERED | SPECIAL) && owner == CardOwner::Local {
@@ -944,7 +996,7 @@ impl Board<'_> {
                         cards.push(card);
                     }
                     SPECIAL => {
-                        let (status, used) = match self.p.int(state + 44)? {
+                        let (status, used) = match self.p.int(state + state::STATUS)? {
                             0 => (SpecialStatus::Unused, Some(false)),
                             2 => (SpecialStatus::Used, Some(true)),
                             _ => (SpecialStatus::Unknown, None),
@@ -978,22 +1030,22 @@ impl GameReader {
             self.history = History::default();
             return Ok(None);
         }
-        let zones = self.process.pointer(game + 40)?;
-        let states = self.process.pointer(game + 80)?;
+        let zones = self.process.pointer(game + game::CARD_ZONES)?;
+        let states = self.process.pointer(game + game::CARD_STATES)?;
         if zones == 0 || states == 0 {
             return Ok(None);
         }
         let player_id = |offset, local: u8| -> io::Result<i32> {
             let view = self.process.pointer(game + offset)?;
-            if view == 0 || self.process.flag(view + 32)? != local {
+            if view == 0 || self.process.flag(view + player::IS_LOCAL)? != local {
                 return Ok(0);
             }
-            self.process.int(view + 132)
+            self.process.int(view + player::OWNER)
         };
         let board = Board {
             players: Players {
-                local: player_id(24, 1)?,
-                remote: player_id(32, 0)?,
+                local: player_id(game::LOCAL_PLAYER, 1)?,
+                remote: player_id(game::OPPONENT_PLAYER, 0)?,
             },
             p: &self.process,
             game,
@@ -1016,8 +1068,8 @@ impl GameReader {
             board.public_plays(log, &self.history, &mut observed, counts, &mut events)?;
         let result = board.read(&mut observed);
         if game != self.game_zone()?
-            || zones != self.process.pointer(game + 40)?
-            || states != self.process.pointer(game + 80)?
+            || zones != self.process.pointer(game + game::CARD_ZONES)?
+            || states != self.process.pointer(game + game::CARD_STATES)?
         {
             return Ok(None);
         }

@@ -42,12 +42,8 @@ fn check_hash(path: &Path, expected: &str) -> io::Result<()> {
     Ok(())
 }
 
-// Layout for the pair of files checked in attach(). The class slot is relative
-// to GameAssembly.dll, so each launch resolves it against the current module.
-const GAME_MANAGER_CLASS: usize = 0x4622ea0;
-const STATIC_FIELDS: usize = 0xb8;
-const GAME_ZONE: usize = 0x20;
-const TOKEN_ZONES: usize = 0x30;
+mod offset;
+use offset::{array, class, dict, entry, game, manager, token, unity, GAME_MANAGER_CLASS};
 
 const LIFE: i32 = 513;
 const AURA: i32 = 514;
@@ -87,7 +83,7 @@ impl GameReader {
         if class == 0 || class & 1 != 0 {
             return Ok(0);
         }
-        p.pointer(class + STATIC_FIELDS)
+        p.pointer(class + class::STATIC_FIELDS)
     }
 
     fn game_zone(&self) -> io::Result<usize> {
@@ -95,7 +91,7 @@ impl GameReader {
         if fields == 0 {
             return Ok(0);
         }
-        self.process.pointer(fields + GAME_ZONE)
+        self.process.pointer(fields + manager::GAME_ZONE)
     }
 
     /// Returns None while waiting for a complete board, and BrokenPipe on game exit.
@@ -116,18 +112,22 @@ impl GameReader {
 
     fn read_board(&self, zone: usize) -> io::Result<Option<Snapshot>> {
         let p = &self.process;
-        let dict = p.pointer(zone + TOKEN_ZONES)?;
+        let dict = p.pointer(zone + game::TOKEN_ZONES)?;
         if dict == 0 {
             return Ok(None);
         }
         // Dictionary<int, TokenZoneView>: entries array, used slots and version.
-        let header = p.read::<24>(dict + 24)?;
-        let entries = usize::from_le_bytes(header[..8].try_into().unwrap());
-        let count = i32::from_le_bytes(header[8..12].try_into().unwrap());
+        let header = p.read::<{ dict::HEADER_SIZE }>(dict + dict::ENTRIES)?;
+        let entries = usize::from_le_bytes(header[..size_of::<usize>()].try_into().unwrap());
+        let count = i32::from_le_bytes(
+            header[dict::COUNT_INDEX..dict::COUNT_INDEX + size_of::<i32>()]
+                .try_into()
+                .unwrap(),
+        );
         if entries == 0 || count == 0 {
             return Ok(None);
         }
-        if !(1..=128).contains(&count) || count as usize > p.pointer(entries + 24)? {
+        if !(1..=128).contains(&count) || count as usize > p.pointer(entries + array::LENGTH)? {
             return Err(Error::new(
                 ErrorKind::InvalidData,
                 "영역 목록을 확인할 수 없습니다.",
@@ -135,23 +135,33 @@ impl GameReader {
         }
         let mut values = [None; 5];
         for index in 0..count as usize {
-            let entry = p.read::<24>(entries + 32 + index * 24)?;
-            let key = i32::from_le_bytes(entry[8..12].try_into().unwrap());
+            let entry = p.read::<{ entry::SIZE }>(entries + array::DATA + index * entry::SIZE)?;
+            let key = i32::from_le_bytes(
+                entry[entry::KEY..entry::KEY + size_of::<i32>()]
+                    .try_into()
+                    .unwrap(),
+            );
             let Some(slot) = KEYS.iter().position(|&k| k == key) else {
                 continue;
             };
-            let view = usize::from_le_bytes(entry[16..24].try_into().unwrap());
+            let view = usize::from_le_bytes(
+                entry[entry::VALUE..entry::VALUE + size_of::<usize>()]
+                    .try_into()
+                    .unwrap(),
+            );
             if view == 0 {
                 continue;
             }
             // Unity clears m_CachedPtr when the scene destroys the component.
-            if p.pointer(view + 16)? == 0 {
+            if p.pointer(view + unity::CACHED_PTR)? == 0 {
                 return Ok(None);
             }
-            let data = p.read::<12>(view + 40)?;
+            let data = p.read::<{ token::SIZE }>(view + token::LOCAL)?;
             values[slot] = counter(key, data);
         }
-        if header != p.read::<24>(dict + 24)? || dict != p.pointer(zone + TOKEN_ZONES)? {
+        if header != p.read::<{ dict::HEADER_SIZE }>(dict + dict::ENTRIES)?
+            || dict != p.pointer(zone + game::TOKEN_ZONES)?
+        {
             return Ok(None);
         }
         let [Some(distance), Some(my_aura), Some(my_life), Some(opponent_aura), Some(opponent_life)] =
@@ -169,10 +179,14 @@ impl GameReader {
     }
 }
 
-fn counter(key: i32, data: [u8; 12]) -> Option<i32> {
+fn counter(key: i32, data: [u8; token::SIZE]) -> Option<i32> {
     let local_or_global = data[0];
-    let kind = i32::from_le_bytes(data[4..8].try_into().unwrap());
-    let value = i32::from_le_bytes(data[8..12].try_into().unwrap());
+    let kind = i32::from_le_bytes(
+        data[token::KIND_INDEX..token::KIND_INDEX + size_of::<i32>()]
+            .try_into()
+            .unwrap(),
+    );
+    let value = i32::from_le_bytes(data[token::VALUE_INDEX..token::SIZE].try_into().unwrap());
     let expected_local = u8::from(key & OPPONENT == 0);
     (local_or_global == expected_local && kind == key & !OPPONENT && value >= 0).then_some(value)
 }
@@ -183,6 +197,7 @@ mod tests {
 
     #[test]
     fn validates_side_and_zone_even_for_zero_values() {
+        // Pin the fixture to the supported build independently of the reader layout.
         let mut data = [0; 12];
         data[4..8].copy_from_slice(&AURA.to_le_bytes());
         assert_eq!(counter(AURA | OPPONENT, data), Some(0));
