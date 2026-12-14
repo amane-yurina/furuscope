@@ -76,6 +76,8 @@ pub(crate) struct Observations {
     pub events: Vec<GameEvent>,
     pub mine: Observation,
     pub selected: HashSet<i32>,
+    /// Printed identities for repeated faces in the local selection.
+    pub printed: HashMap<i32, Card>,
     pub transferred: HashSet<i32>,
     pub owners: HashMap<i32, CardOwner>,
     pub public: Vec<(i32, KnownCard)>,

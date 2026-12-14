@@ -1,6 +1,7 @@
 //! Compose match rules here. Consume a movement at most once before ordinary inference.
 mod additional;
 mod chikage;
+mod hagane;
 use crate::inference::Movement;
 use crate::tracking::observation::GameEvent;
 use crate::CardZone;
@@ -16,6 +17,10 @@ pub(crate) struct Mechanics {
 mod tests;
 
 impl Mechanics {
+    pub fn reconcile_selection(observed: &mut crate::tracking::observation::Observations) {
+        hagane::reconcile(&mut observed.mine, &observed.printed);
+    }
+
     /// The original owner remains local even when the receiving player uses the card.
     pub fn local_instances(&self) -> impl Iterator<Item = i32> + '_ {
         self.chikage.cards().map(|(id, _)| *id)

@@ -66,6 +66,7 @@ impl MatchTracker {
             events.push(Movement::Gap);
         }
         let mut opponent = self.resolve_cards(&mut observed);
+        Mechanics::reconcile_selection(&mut observed);
         self.cursor = cursor;
         me.initial_deck = self.deck.update(observed.mine);
         let additional = self.mechanics.additional();

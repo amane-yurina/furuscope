@@ -5,6 +5,7 @@ use super::{
 use crate::offset::{face, game, play, state, unity, using_item, using_view, zone};
 use crate::{catalog::NORMAL_COUNT, Card, KnownCard, MyCards, SpecialStatus};
 use std::io::{self, ErrorKind};
+
 impl Board<'_> {
     // Expose only the UI count and zone number. Never follow the list at zone::CARDS.
     pub(super) fn public_counts(&self) -> io::Result<Option<PublicZones>> {
@@ -89,6 +90,18 @@ impl Board<'_> {
                         me.deck.push(card.clone());
                     }
                     obs.selected.push((instance, card));
+                }
+            }
+        }
+        // Resolve ambiguous faces only within the known local selection.
+        for (id, card) in &obs.selected {
+            if obs
+                .selected
+                .iter()
+                .any(|(other, c)| other != id && c.id == card.id)
+            {
+                if let Ok(Some(printed)) = self.printed_card(*id, None) {
+                    observed.printed.insert(*id, printed);
                 }
             }
         }

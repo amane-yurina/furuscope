@@ -350,3 +350,45 @@ fn missing_counts_suspend_predictions_without_losing_disclosures() {
     assert_eq!(hand.possible, [Card::new(70)]);
     assert!(hand.guaranteed.is_empty());
 }
+
+#[test]
+fn late_attach_after_tempering_tracks_the_active_face_in_the_original_slot() {
+    let mut tracker = MatchTracker::default();
+    let rapid = Card {
+        id: 94,
+        key: "na_03_himika_o_n_2_s4".into(),
+    };
+    let mut frame = sample(12, 1, 1, vec![]);
+    frame.observed.printed.insert(
+        51,
+        Card {
+            id: 779,
+            key: "re_08_hagane_a1_s_1_ex1".into(),
+        },
+    );
+    frame.observed.printed.insert(86, rapid.clone());
+    let mine = &mut frame.observed.mine;
+    mine.selected = vec![(51, rapid.clone()), (86, rapid.clone())];
+    mine.selected.extend(
+        [209, 226, 227, 231, 232, 774]
+            .into_iter()
+            .map(|id| (id as i32, Card::new(id))),
+    );
+    mine.specials = [220, 241, 778]
+        .into_iter()
+        .map(|id| (id as i32, Card::new(id), SpecialStatus::Unused))
+        .collect();
+    mine.zones.insert(51, CardZone::Deck);
+    mine.public.insert(51);
+    let deck = tracker.observe(frame).me.initial_deck.unwrap();
+    let found: Vec<_> = deck.normal.iter().filter(|row| row.card == rapid).collect();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].deck_status, crate::DeckStatus::InDeck);
+    assert_eq!(found[0].visibility, crate::CardVisibility::Unknown);
+    let mut next = sample(13, 1, 1, vec![]);
+    next.observed.mine.zones.insert(86, CardZone::Discard);
+    let deck = tracker.observe(next).me.initial_deck.unwrap();
+    let row = deck.normal.iter().find(|row| row.card == rapid).unwrap();
+    assert_eq!(row.deck_status, crate::DeckStatus::NotInDeck);
+    assert!(row.is_revealed());
+}
