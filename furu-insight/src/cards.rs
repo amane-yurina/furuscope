@@ -1,6 +1,8 @@
+mod poison;
 use crate::deck::{DeckHistory, InitialDeck, Observation, SpecialStatus};
 use crate::inference::{Counts, DeckPossibilities, HandPossibilities, Inference, Movement};
 use crate::{process::Process, GameReader, OPPONENT};
+use poison::Poisons;
 use std::{
     collections::{HashMap, HashSet},
     io::{self, ErrorKind},
@@ -127,6 +129,7 @@ pub struct CardSnapshot {
 
 #[derive(Default)]
 pub(crate) struct History {
+    poisons: Poisons,
     deck: DeckHistory,
     owners: HashMap<i32, CardOwner>,
     pending: Vec<(i32, KnownCard)>,
@@ -153,6 +156,10 @@ impl History {
                     observed.selected.insert(*id);
                 }
             }
+        }
+        // An outgoing poison is still from our bag even when the receiver plays it.
+        for id in observed.poisons.ids() {
+            self.owners.insert(id, CardOwner::Local);
         }
         for &id in &observed.selected {
             self.owners.insert(id, CardOwner::Local);
@@ -185,6 +192,7 @@ impl History {
                 CardOwner::Local => {
                     observed.mine.public.insert(id);
                     if card.zone != CardZone::Unknown {
+                        observed.poisons.locate(id, card.zone);
                         observed.mine.zones.insert(id, card.zone);
                     }
                 }
@@ -198,7 +206,10 @@ impl History {
                 }
             }
         }
-        self.record(visible)
+        let mut result = self.record(visible);
+        self.poisons = std::mem::take(&mut observed.poisons);
+        self.poisons.record(&mut result);
+        result
     }
 
     fn record(&mut self, visible: Vec<(i32, KnownCard)>) -> OpponentCards {
@@ -223,6 +234,7 @@ impl History {
 
 const DECK: i32 = 257;
 const HAND: i32 = 258;
+const POISON: i32 = 268;
 const COVERED: i32 = 259;
 const DISCARD: i32 = 260;
 const SPECIAL: i32 = 261;
@@ -369,6 +381,7 @@ impl Players {
 
 #[derive(Default)]
 struct Observations {
+    poisons: Poisons,
     mine: Observation,
     selected: HashSet<i32>,
     transferred: HashSet<i32>,
@@ -470,18 +483,63 @@ impl Board<'_> {
         }))
     }
 
+    fn local_bag(&self) -> io::Result<Option<i32>> {
+        let view = self.p.lookup(self.zones, POISON)?;
+        if view == 0 || self.p.flag(view + 32)? != 1 || self.p.int(view + 44)? != POISON {
+            return Ok(None);
+        }
+        let id = self.p.int(view + 40)?;
+        Ok((id > 0).then_some(id))
+    }
+
     fn movement(
         &self,
         z: PublicZones,
         payload: usize,
+        bag: Option<i32>,
+        observed: &mut Observations,
         events: &mut Vec<Movement>,
     ) -> io::Result<()> {
         if !self.p.class_matches(payload, b"CardMovePayload\0")? {
+            observed.poisons.gap();
             events.push(Movement::Gap);
             return Ok(());
         }
         let from = self.p.int(payload + 16)?;
         let to = self.p.int(payload + 20)?;
+        if Some(from) == bag {
+            if let Some(zone @ (CardZone::Hand | CardZone::Deck)) = z.destination(to) {
+                // The sender knows their own choice even for a face-down transfer.
+                for id in self.p.ids(payload + 24)? {
+                    if id <= 0 {
+                        continue;
+                    }
+                    let state = self.p.lookup(self.states, id)?;
+                    if state == 0 || self.p.int(state + 16)? != id {
+                        continue;
+                    }
+                    if let Some(card) = self.identity(id, state)? {
+                        observed.poisons.send(id, card, zone);
+                    }
+                }
+                return Ok(());
+            }
+        }
+        if Some(to) == bag {
+            for id in self.p.ids(payload + 24)? {
+                observed.poisons.remove(id);
+            }
+            return Ok(());
+        }
+        if to == z.deck {
+            observed.poisons.shuffle();
+        }
+        if from == z.deck && to != z.hand {
+            observed.poisons.lose(CardZone::Deck);
+        }
+        if from == z.hand && to == z.deck {
+            observed.poisons.lose(CardZone::Hand);
+        }
         if (from == z.deck && to == z.hand) || from == z.hand {
             // Read only the number of moved cards, never the hidden IDs.
             let list = self.p.pointer(payload + 24)?;
@@ -495,16 +553,23 @@ impl Board<'_> {
             } else {
                 Movement::Gap
             };
-            if (1..=7).contains(&count) {
-                events.extend(std::iter::repeat_n(movement, count as usize));
+            if (1..=256).contains(&count) {
+                for _ in 0..count {
+                    if !matches!(movement, Movement::Draw) || !observed.poisons.draw() {
+                        events.push(movement);
+                    }
+                }
             } else {
+                observed.poisons.gap();
                 events.push(Movement::Gap);
             }
         } else if (from == z.discard || from == z.enhancement) && self.p.flag(payload + 32)? == 1 {
             if let Some(zone) = z.destination(to) {
                 // Only the IDs already face up at the public source can be referenced.
                 for id in self.p.ids(payload + 24)? {
-                    events.push(Movement::Return(id, zone))
+                    if !observed.poisons.locate(id, zone) {
+                        events.push(Movement::Return(id, zone))
+                    }
                 }
             }
         } else if z.destination(from).is_some() || z.destination(to).is_some() {
@@ -559,7 +624,11 @@ impl Board<'_> {
         zones: Option<PublicZones>,
         events: &mut Vec<Movement>,
     ) -> io::Result<usize> {
+        if history.game == self.game {
+            observed.poisons = history.poisons.clone();
+        }
         if log == 0 {
+            observed.poisons.gap();
             return Ok(0);
         }
         let opponent = self.players.remote;
@@ -579,19 +648,32 @@ impl Board<'_> {
         } else {
             0
         };
+        if start == 0 {
+            observed.poisons = Poisons::default();
+        }
+        let bag = if start < count {
+            self.local_bag()?
+        } else {
+            None
+        };
         for i in start..count {
             let record = self.p.pointer(records + 32 + i * 8)?;
             if record == 0 {
+                observed.poisons.gap();
                 events.push(Movement::Gap);
                 continue;
             }
             let action = self.p.pointer(record + 32)?;
             if action == 0 {
+                observed.poisons.gap();
                 events.push(Movement::Gap);
                 continue;
             }
             let private = self.p.int(action + 36)?;
             if private != 0 && self.players.owner(private) != CardOwner::Local {
+                if matches!(self.p.int(action + 20)?, 1 | 3) {
+                    observed.poisons.gap();
+                }
                 events.push(Movement::Gap);
                 continue;
             }
@@ -603,18 +685,20 @@ impl Board<'_> {
             {
                 self.confirm_cards(payload, observed)?;
             }
-            if private != 0 {
-                events.push(Movement::Gap);
-                continue;
-            }
             let kind = self.p.int(action + 20)?;
-            if let Some(z) = zones.filter(|_| start > 0) {
-                if kind == 1 && self.movement(z, payload, events).is_err() {
+            if let Some(z) = zones {
+                if kind == 1 && self.movement(z, payload, bag, observed, events).is_err() {
+                    observed.poisons.gap();
                     events.push(Movement::Gap);
                 }
                 if kind == 3 && self.p.int(action + 16)? == opponent {
+                    observed.poisons.shuffle();
                     events.push(Movement::Reshuffle)
                 }
+            }
+            if private != 0 {
+                events.push(Movement::Gap);
+                continue;
             }
             if kind != 206 {
                 if kind == 1
@@ -622,8 +706,12 @@ impl Board<'_> {
                     && self.p.flag(payload + 33)? == 1
                     && self.p.flag(payload + 32)? == 1
                 {
-                    observed.transferred.extend(self.p.ids(payload + 24)?);
-                    events.push(Movement::Gap);
+                    for id in self.p.ids(payload + 24)? {
+                        observed.transferred.insert(id);
+                        if !observed.poisons.ids().any(|sent| sent == id) {
+                            events.push(Movement::Gap);
+                        }
+                    }
                 }
                 if self.p.class_matches(payload, b"ShowCardPayload\0")? {
                     let instance = self.p.int(payload + 16)?;
@@ -638,6 +726,7 @@ impl Board<'_> {
             let instance = self.p.int(payload + 16)?;
             let id = self.p.int(payload + 24)?;
             if instance > 0 && id > 0 {
+                observed.poisons.remove(instance);
                 observed.public.push((
                     instance,
                     KnownCard {
@@ -946,13 +1035,15 @@ impl GameReader {
         }
         let mut opponent = self.history.resolve(game, &mut observed);
         self.history.log = log;
-        self.history.processed = processed;
+        self.history.processed = if counts.is_some() { processed } else { 0 };
         me.initial_deck = self.history.deck.update(observed.mine);
         if let Some(z) = counts.filter(|_| board.public_counts().ok().flatten() == counts) {
-            let (hand, deck) =
-                self.history
-                    .inference
-                    .observe(&self.history.seen, z.counts, &events);
+            let (hand, deck) = self.history.poisons.infer(
+                &mut self.history.inference,
+                &self.history.seen,
+                z.counts,
+                &events,
+            );
             opponent.hand = Some(hand);
             opponent.deck = Some(deck);
         } else {
