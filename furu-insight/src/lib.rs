@@ -3,6 +3,7 @@
 compile_error!("furu-insight requires Windows x64");
 
 mod cards;
+mod catalog;
 mod deck;
 pub use deck::{CardVisibility, DeckStatus, InitialDeck, NormalCard, SpecialCard, SpecialStatus};
 mod inference;

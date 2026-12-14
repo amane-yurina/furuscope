@@ -15,7 +15,7 @@ impl Poisons {
     }
 
     pub(super) fn send(&mut self, id: i32, card: Card, zone: CardZone) {
-        if id <= 0 || !card.key.contains("_chikage_o_p_") {
+        if id <= 0 || card.metadata().kind != CardKind::Poison {
             return;
         }
         self.top.retain(|&n| n != id);

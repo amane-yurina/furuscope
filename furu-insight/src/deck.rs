@@ -1,4 +1,5 @@
 //! Match-local deck tracking. Only the reader retains game instance IDs.
+use crate::catalog::{CardKind, NORMAL_COUNT, SPECIAL_COUNT};
 use crate::{Card, CardZone};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -119,13 +120,15 @@ impl DeckHistory {
         }
         if self.normal.is_empty() {
             // The selection list can also contain generated cards such as Tempered Attack.
-            obs.selected.retain(|(_, card)| !card.key.contains("_ex"));
-            if obs.selected.len() == 7 {
+            obs.selected.retain(|(_, card)| {
+                matches!(card.metadata().kind, CardKind::Normal | CardKind::Unknown)
+            });
+            if obs.selected.len() == NORMAL_COUNT {
                 self.normal = obs.selected;
                 self.normal.sort_by(|a, b| a.1.key.cmp(&b.1.key));
             }
         }
-        if self.special.is_empty() && obs.specials.len() == 3 {
+        if self.special.is_empty() && obs.specials.len() == SPECIAL_COUNT {
             self.special = obs
                 .specials
                 .iter()

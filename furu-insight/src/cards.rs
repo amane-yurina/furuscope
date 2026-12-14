@@ -1,4 +1,5 @@
 mod poison;
+use crate::catalog::{CardKind, NORMAL_COUNT, SPECIAL_COUNT};
 use crate::deck::{DeckHistory, InitialDeck, Observation, SpecialStatus};
 use crate::inference::{Counts, DeckPossibilities, HandPossibilities, Inference, Movement};
 use crate::offset::{
@@ -10,34 +11,12 @@ use poison::Poisons;
 use std::{
     collections::{HashMap, HashSet},
     io::{self, ErrorKind},
-    sync::LazyLock,
 };
-
-static IDS: LazyLock<HashMap<u32, String>> =
-    LazyLock::new(|| serde_json::from_str(include_str!("../../data/card-ids.json")).unwrap());
-static NAMES: LazyLock<HashMap<String, Vec<String>>> =
-    LazyLock::new(|| serde_json::from_str(include_str!("../../data/card-names.json")).unwrap());
-
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Card {
     pub id: u32,
     pub key: String,
 }
-impl Card {
-    fn new(id: u32) -> Self {
-        Self {
-            id,
-            key: IDS.get(&id).cloned().unwrap_or_else(|| format!("#{id}")),
-        }
-    }
-    pub fn korean_name(&self) -> &str {
-        NAMES
-            .get(&self.key)
-            .and_then(|n| n.first())
-            .map_or(&self.key, String::as_str)
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CardZone {
@@ -83,8 +62,8 @@ pub struct OpponentCards {
 /// Some with CardZone::Unknown means the name is public but its location is not.
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct OpponentSlots<'a> {
-    pub normal: [Option<&'a KnownCard>; 7],
-    pub special: [Option<&'a KnownCard>; 3],
+    pub normal: [Option<&'a KnownCard>; NORMAL_COUNT],
+    pub special: [Option<&'a KnownCard>; SPECIAL_COUNT],
     pub other: Vec<&'a KnownCard>,
 }
 
@@ -105,15 +84,10 @@ impl OpponentCards {
         let mut normal = slots.normal.iter_mut();
         let mut special = slots.special.iter_mut();
         for known in &self.revealed {
-            let key = &known.card.key;
-            let slot = if key.contains("_ex") {
-                None
-            } else if key.contains("_n_") {
-                normal.next()
-            } else if key.contains("_s_") {
-                special.next()
-            } else {
-                None
+            let slot = match known.card.metadata().kind {
+                CardKind::Normal => normal.next(),
+                CardKind::Special => special.next(),
+                _ => None,
             };
             if let Some(slot) = slot {
                 *slot = Some(known);
@@ -152,7 +126,7 @@ impl History {
             };
         }
         // The original local selection overrides even an earlier incorrect sample.
-        if !self.deck.has_specials() && observed.mine.specials.len() == 3 {
+        if !self.deck.has_specials() && observed.mine.specials.len() == SPECIAL_COUNT {
             for (id, _, _) in &observed.mine.specials {
                 if !observed.transferred.contains(id)
                     && observed.owners.get(id) == Some(&CardOwner::Local)
@@ -807,7 +781,7 @@ impl Board<'_> {
             return Ok(None);
         }
         let mut card = Card::new(id as u32);
-        if !IDS.contains_key(&card.id) {
+        if !card.has_catalog_id() {
             let data = self
                 .p
                 .lookup(self.p.pointer(self.game + game::CARD_DATA)?, instance)?;
@@ -855,7 +829,7 @@ impl Board<'_> {
             return Ok(());
         }
         let zone_id = self.p.int(deck + zone::ID)?;
-        obs.before_deal = count == 7;
+        obs.before_deal = count as usize == NORMAL_COUNT;
         // The selection list contains local instance IDs. Never walk the draw pile.
         for instance in selected {
             let state = self.p.lookup(self.states, instance)?;
@@ -1074,9 +1048,9 @@ impl GameReader {
             return Ok(None);
         }
         let mut me = result?;
-        observed.mine.before_deal &= counts
-            .is_some_and(|z| z.counts.deck == 7 && z.counts.hand == 0 && z.counts.covered == 0)
-            && me.hand.is_empty()
+        observed.mine.before_deal &= counts.is_some_and(|z| {
+            z.counts.deck == NORMAL_COUNT && z.counts.hand == 0 && z.counts.covered == 0
+        }) && me.hand.is_empty()
             && me.discard.is_empty()
             && me.covered.is_empty()
             && me.enhancements.is_empty()

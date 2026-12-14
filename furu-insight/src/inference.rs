@@ -1,5 +1,7 @@
 //! Inference over public observations only. Each bit is a local hypothesis
 //! slot, never a game ID for an unrevealed card.
+use crate::catalog::{CardKind, NORMAL_COUNT};
+const ALL_SLOTS: u8 = (1 << NORMAL_COUNT) - 1;
 use crate::{Card, CardZone, KnownCard};
 use std::collections::HashSet;
 
@@ -51,8 +53,8 @@ fn fallback(seen: &[(i32, KnownCard)], zone: CardZone, size: usize) -> Summary {
     }
     let mut eligible = 0;
     for (_, known) in seen {
-        let key = &known.card.key;
-        if key.contains("_s_") && !key.contains("_n_") {
+        let metadata = known.card.metadata();
+        if metadata.special_family {
             continue;
         }
         if known.zone == CardZone::Unknown || known.zone == zone {
@@ -133,7 +135,7 @@ impl Inference {
                     } else {
                         w.hand
                     };
-                    for i in 0..7 {
+                    for i in 0..NORMAL_COUNT {
                         let bit = 1 << i;
                         if source & bit == 0 {
                             continue;
@@ -192,17 +194,17 @@ impl Inference {
         let mut excluded = 0u8;
         let mut extra = false;
         for (id, known) in seen {
-            let key = &known.card.key;
-            if key.contains("_s_") && !key.contains("_n_") {
+            let metadata = known.card.metadata();
+            if metadata.special_family {
                 continue;
             }
-            if !key.contains("_n_") || key.contains("_ex") {
+            if metadata.kind != CardKind::Normal {
                 extra = true;
             }
             if !matches!(
                 known.zone,
                 CardZone::Unknown | CardZone::Hand | CardZone::Deck | CardZone::Covered
-            ) && ids.len() < 7
+            ) && ids.len() < NORMAL_COUNT
             {
                 excluded |= 1 << ids.len();
             }
@@ -218,7 +220,7 @@ impl Inference {
                 fallback(seen, CardZone::Deck, counts.deck),
             )
         };
-        if extra || total != 7 || ids.len() > 7 {
+        if extra || total != NORMAL_COUNT || ids.len() > NORMAL_COUNT {
             self.worlds.clear();
             return fallback_results();
         }
@@ -228,7 +230,7 @@ impl Inference {
             self.worlds.clear()
         }
         self.ids = ids;
-        let available = 0x7f ^ excluded;
+        let available = ALL_SLOTS ^ excluded;
         for &event in events {
             self.advance(event, available)
         }
@@ -250,7 +252,7 @@ impl Inference {
         });
         if self.worlds.is_empty() {
             // Mid-game attach or a missed transition: rebuild from counts.
-            for hand in 0u8..128 {
+            for hand in 0u8..=ALL_SLOTS {
                 if hand & excluded != 0 || hand.count_ones() as usize != size {
                     continue;
                 }
@@ -289,7 +291,7 @@ impl Inference {
             unknown_min: size,
             ..Default::default()
         };
-        let anonymous = 0x7f << named.len();
+        let anonymous = ALL_SLOTS << named.len();
         for w in &self.worlds {
             let n = (mask_for(w) & anonymous).count_ones() as usize;
             result.unknown_min = result.unknown_min.min(n);
