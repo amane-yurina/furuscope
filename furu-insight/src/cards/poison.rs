@@ -224,8 +224,9 @@ mod tests {
     fn mirror_match_keeps_instances_distinct_and_resets() {
         let mut history = History::default();
         let mut obs = Observations::default();
-        obs.poisons.send(1, Card::new(236), Hand);
-        obs.poisons.send(3, Card::new(70), Hand);
+        history.begin(1);
+        history.poisons.send(1, Card::new(236), Hand);
+        history.poisons.send(3, Card::new(70), Hand);
         for id in [1, 2] {
             obs.shown(id, CardOwner::Opponent, Card::new(236), true);
         }

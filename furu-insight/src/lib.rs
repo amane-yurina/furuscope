@@ -9,6 +9,8 @@ pub use deck::{CardVisibility, DeckStatus, InitialDeck, NormalCard, SpecialCard,
 mod inference;
 pub use inference::{DeckPossibilities, HandPossibilities};
 mod process;
+mod reader;
+mod tracking;
 pub use cards::{Card, CardSnapshot, CardZone, KnownCard, MyCards, OpponentCards, OpponentSlots};
 
 use process::Process;
