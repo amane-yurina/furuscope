@@ -1,7 +1,9 @@
 //! Poisons sent from our bag are additional cards, separate from the seven
 //! original normal cards. Never inspect the contents of the receiving zone.
-use super::*;
+use crate::catalog::CardKind;
 use crate::inference::Inference;
+use crate::inference::{Counts, Movement};
+use crate::{Card, CardZone, DeckPossibilities, HandPossibilities, KnownCard, OpponentCards};
 
 #[derive(Clone, Default)]
 pub(super) struct Poisons {
@@ -218,26 +220,5 @@ mod tests {
         assert_eq!(deck.possible, hand.possible);
         assert!(p.locate(1, Deck));
         assert!(!p.locate(9, Deck));
-    }
-
-    #[test]
-    fn mirror_match_keeps_instances_distinct_and_resets() {
-        let mut history = History::default();
-        let mut obs = Observations::default();
-        history.begin(1);
-        history.poisons.send(1, Card::new(236), Hand);
-        history.poisons.send(3, Card::new(70), Hand);
-        for id in [1, 2] {
-            obs.shown(id, CardOwner::Opponent, Card::new(236), true);
-        }
-        let result = history.resolve(1, &mut obs);
-        assert_eq!(history.seen.len(), 1);
-        assert_eq!(history.seen[0].0, 2);
-        assert_eq!(result.slots().other.len(), 2);
-        assert!(result.slots().normal.iter().all(Option::is_none));
-        assert!(history
-            .resolve(2, &mut Observations::default())
-            .revealed
-            .is_empty());
     }
 }

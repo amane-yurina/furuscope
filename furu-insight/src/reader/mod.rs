@@ -189,7 +189,7 @@ impl GameReader {
         }
         let game = self.game_zone()?;
         if game == 0 {
-            self.history = Default::default();
+            self.tracker = Default::default();
             return Ok(None);
         }
         let zones = self.process.pointer(game + game::CARD_ZONES)?;
@@ -215,7 +215,7 @@ impl GameReader {
             states,
         };
         if board.zone(HAND)? == 0 {
-            self.history = Default::default();
+            self.tracker = Default::default();
             return Ok(None);
         }
         let fields = self.game_fields()?;
@@ -226,7 +226,7 @@ impl GameReader {
         let mut observed = Observations::default();
         let counts = board.public_counts().ok().flatten();
 
-        let processed = board.public_plays(log, self.history.cursor(), &mut observed, counts)?;
+        let processed = board.public_plays(log, self.tracker.cursor(), &mut observed, counts)?;
         let result = board.read(&mut observed);
         let stable_counts = counts.filter(|_| board.public_counts().ok().flatten() == counts);
         if game != self.game_zone()?
@@ -237,7 +237,7 @@ impl GameReader {
         }
 
         let me = result?;
-        Ok(Some(self.history.observe(Frame {
+        Ok(Some(self.tracker.observe(Frame {
             cursor: LogCursor {
                 game,
                 log,

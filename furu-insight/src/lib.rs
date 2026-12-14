@@ -30,7 +30,7 @@ pub struct Snapshot {
 
 pub struct GameReader {
     process: Process,
-    history: cards::History,
+    tracker: tracking::MatchTracker,
 }
 
 fn check_hash(path: &Path, expected: &str) -> io::Result<()> {
@@ -75,7 +75,7 @@ impl GameReader {
         )?;
         Ok(Self {
             process,
-            history: Default::default(),
+            tracker: Default::default(),
         })
     }
 
