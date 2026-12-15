@@ -4,6 +4,8 @@ compile_error!("furu-insight requires Windows x64");
 
 mod cards;
 mod catalog;
+mod compat;
+pub use compat::inspect_game;
 mod deck;
 pub use deck::{CardVisibility, DeckStatus, InitialDeck, NormalCard, SpecialCard, SpecialStatus};
 mod inference;
@@ -31,23 +33,18 @@ pub struct Snapshot {
 
 pub struct GameReader {
     process: Process,
+    game_manager_class: usize,
     tracker: tracking::MatchTracker,
 }
 
-fn check_hash(path: &Path, expected: &str) -> io::Result<()> {
+fn file_hash(path: &Path) -> io::Result<String> {
     let mut hash = Sha256::new();
     io::copy(&mut File::open(path)?, &mut hash)?;
-    if format!("{:X}", hash.finalize()) != expected {
-        return Err(Error::new(
-            ErrorKind::Unsupported,
-            "지원하지 않는 게임 버전입니다.",
-        ));
-    }
-    Ok(())
+    Ok(format!("{:X}", hash.finalize()))
 }
 
 mod offset;
-use offset::{array, class, dict, entry, game, manager, token, unity, GAME_MANAGER_CLASS};
+use offset::{array, class, dict, entry, game, manager, token, unity};
 
 const LIFE: i32 = 513;
 const AURA: i32 = 514;
@@ -62,19 +59,13 @@ impl GameReader {
 
     pub fn attach() -> io::Result<Self> {
         let process = Process::open()?;
-        check_hash(
-            &process.path,
-            "81252AC3E0CB1DD0FFAD66607B7B7023BD7AE8867A96E1D0FDF96DB1CF2B104C",
-        )?;
         let metadata = process
             .path
             .with_file_name("furuyoni_digital_Data")
             .join("il2cpp_data/Metadata/global-metadata.dat");
-        check_hash(
-            &metadata,
-            "673EF518B4AC8C3928C6FEFB1A6EC0977B86A2A042DD16A8D9DED61773F29C57",
-        )?;
+        let game_manager_class = compat::resolve(&process.path, &metadata)?;
         Ok(Self {
+            game_manager_class,
             process,
             tracker: Default::default(),
         })
@@ -82,7 +73,7 @@ impl GameReader {
 
     fn game_fields(&self) -> io::Result<usize> {
         let p = &self.process;
-        let class = p.pointer(p.base + GAME_MANAGER_CLASS)?;
+        let class = p.pointer(p.base + self.game_manager_class)?;
         // Before IL2CPP initializes the class, the slot holds an odd metadata token.
         if class == 0 || class & 1 != 0 {
             return Ok(0);

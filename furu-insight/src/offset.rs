@@ -4,8 +4,25 @@
 //! For a new build, verify each type independently before updating the hashes.
 //! Equal offsets in different payload types need not change together.
 
-// GameManager class slot in GameAssembly.dll (type definition 493, byval 41394).
-pub(crate) const GAME_MANAGER_CLASS: usize = 0x4622ea0;
+// Each GameAssembly.dll and global-metadata.dat pair shares the layouts below.
+pub(crate) struct Build {
+    pub assembly: &'static str,
+    pub metadata: &'static str,
+    pub game_manager_class: usize,
+}
+
+pub(crate) const BUILDS: &[Build] = &[
+    Build {
+        assembly: "81252AC3E0CB1DD0FFAD66607B7B7023BD7AE8867A96E1D0FDF96DB1CF2B104C",
+        metadata: "673EF518B4AC8C3928C6FEFB1A6EC0977B86A2A042DD16A8D9DED61773F29C57",
+        game_manager_class: 0x4622ea0, // GameManager type 493, byval 41394
+    },
+    Build {
+        assembly: "6A3AC389F805ED92E81846A3CFA3E70715407D5437358D361155F2F22CE58589",
+        metadata: "BC49BEA2CF82F7C21309AC4A3E31EFE6F1B5F04B718DC253ABC04154AC08EB4A",
+        game_manager_class: 0x4623f38, // GameManager type 493, byval 41396
+    },
+];
 
 pub(crate) mod class {
     pub const NAME: usize = 16;
